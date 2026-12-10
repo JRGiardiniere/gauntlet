@@ -144,3 +144,11 @@ review skill):
   `cleanup.md` gains citable checks for replaceable dependencies and provably
   avoidable `.clone()` / unshared `Arc`/`Mutex` wrappers. Lint-owned checks
   (`await_holding_lock`, `ptr_arg`) are deliberately omitted.
+- **Justification and escape-hatch auditing** — linters check that a
+  `// SAFETY:` comment or lint-suppression reason exists, not that it is true
+  or necessary. `absence.md` ("Stale claims") now explicitly verifies safety
+  comments, lint-suppression reasons, and invariant panic/expect messages
+  against the code and its callers; `language-pitfalls.md` flags Rust `unsafe`
+  blocks whose `// SAFETY:` precondition isn't upheld; `subjective.md` flags
+  unnecessary escape hatches (`unsafe`, lint suppressions, type assertions)
+  where a safe or straightforward version exists.

@@ -26,8 +26,11 @@ Run each of these three mechanical checks:
    consumers live in this repo.
 
 3. **Stale claims.** For every prose claim the diff touches or relies on —
-   doc files, README sections, code comments, and claims in the PR
-   description when one is provided — check the claim against what the code
-   actually does. A claim that describes behavior more favorably, more
-   narrowly, or simply differently than the implementation is a finding:
-   quote the claim and cite the code that contradicts it.
+   doc files, README sections, code comments, safety comments (`// SAFETY:`),
+   lint-suppression reasons (`#[allow(..., reason)]`, `oxlint-disable`,
+   `@ts-expect-error`, etc.), panic/expect messages claiming an invariant,
+   and claims in the PR description when one is provided — check the claim
+   against what the code and its callers actually guarantee. A claim that
+   describes behavior or an invariant more favorably, more narrowly, or
+   simply differently than the implementation is a finding: quote the claim
+   and cite the code or caller that contradicts it.

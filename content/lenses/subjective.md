@@ -42,8 +42,9 @@ One logical change forcing scattered edits across many files (shotgun surgery);
 one module edited for several unrelated reasons (divergent change); an
 abstraction that leaks; a seam in the wrong place. Naming that misleads, a
 comment that contradicts the code, a test that asserts the implementation rather
-than the behaviour, a magic value that deserves a name. Say why each will cost
-someone later.
+than the behaviour, a magic value that deserves a name, an escape hatch
+(`unsafe`, a lint suppression, a type assertion) that works around a rule when a
+safe or straightforward version exists. Say why each will cost someone later.
 
 Omit `failure_scenario` on every finding from this lens — there is no concrete
 failing input to give, and inventing one misrepresents a judgment call as a bug.
