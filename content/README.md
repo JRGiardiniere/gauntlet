@@ -136,3 +136,11 @@ review skill):
   exclusion is deleted: "secrets stored on disk (managed separately)"
   assumed the action's companion secret scanner, which Gauntlet lacks, and
   contradicted the lens's own hardcoded-credentials category.
+- **Rust coverage in `language-pitfalls.md` and `cleanup.md`** — added Rust
+  correctness pitfalls outside default Clippy (blocking calls in `async fn`,
+  looping `select!` cancellation drops, unawaited `JoinHandle` `Err`s,
+  truncating/wrapping `as` casts, indexing/`&str` byte-slicing panics on
+  untrusted input) plus a language-agnostic map-iteration-order pitfall;
+  `cleanup.md` gains citable checks for replaceable dependencies and provably
+  avoidable `.clone()` / unshared `Arc`/`Mutex` wrappers. Lint-owned checks
+  (`await_holding_lock`, `ptr_arg`) are deliberately omitted.

@@ -13,7 +13,9 @@ tooling already enforces — a linter that would catch it owns it.
 
 Flag new code that re-implements something the codebase already has — grep
 shared/utility modules and files adjacent to the change, and name the existing
-helper to call instead.
+helper to call instead. Also flag a newly added dependency when every new use
+has an equivalent in the standard library or a dependency the changed package
+already uses — name the existing dependency or stdlib replacement for each use.
 
 ## Over-defensiveness
 
@@ -39,5 +41,7 @@ independent operations run sequentially, blocking work added to startup or
 hot paths. Also flag long-lived objects built from closures or captured
 environments — they keep the entire enclosing scope alive for the object's
 lifetime (a memory leak when that scope holds large values); prefer a
-class/struct that copies only the fields it needs. Name the cheaper
-alternative.
+class/struct that copies only the fields it needs. In Rust, also flag a `.clone()` of heap data whose original is never used again
+(move it) or that the consumer only reads while the original stays alive
+(borrow it), and an `Arc`/`Mutex` around state never shared across a thread or
+task, where ownership and lifetimes allow. Name the cheaper alternative.
