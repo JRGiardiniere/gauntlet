@@ -35,12 +35,16 @@ export type ConnectionState = Data.TaggedEnum<{
 
 export const ConnectionState = Data.taggedEnum<ConnectionState>()
 
+export type SignInProvider = "chatgpt" | "opencode"
+
 export interface SignInAttempt {
-  readonly attemptID: string
   readonly url: string
   readonly instructions: string
   // Whether the redirect URL can be pasted in place of the browser callback.
-  readonly paste: boolean
+  readonly acceptsRedirect: boolean
+  readonly status: Effect.Effect<SignInStatus, HostError>
+  readonly paste: (redirectUrl: string) => Effect.Effect<PasteResult, HostError>
+  readonly cancel: Effect.Effect<void>
 }
 
 export type SignInStatus = Data.TaggedEnum<{
@@ -66,14 +70,7 @@ export interface HostContract {
   readonly connection: (
     integration: "openai" | "claude-agent",
   ) => Effect.Effect<ConnectionState, HostError>
-  readonly chatGptSignIn: {
-    readonly start: Effect.Effect<SignInAttempt, HostError>
-    readonly status: (attemptID: string) => Effect.Effect<SignInStatus, HostError>
-    // Hands over the pasted redirect URL; the outcome still arrives through
-    // status. Rejected means the URL was refused and another paste can help.
-    readonly paste: (attemptID: string, redirectUrl: string) => Effect.Effect<PasteResult, HostError>
-    readonly cancel: (attemptID: string) => Effect.Effect<void>
-  }
+  readonly startSignIn: (provider: SignInProvider) => Effect.Effect<SignInAttempt, HostError>
 }
 
 export class Host extends Context.Service<Host, HostContract>()("gauntlet/Host") {}
@@ -118,10 +115,5 @@ export const untouchedHostLayer = hostLayer({
   openSession: () => untouched,
   listModels: untouched,
   connection: () => untouched,
-  chatGptSignIn: {
-    start: untouched,
-    status: () => untouched,
-    paste: () => untouched,
-    cancel: () => untouched,
-  },
+  startSignIn: () => untouched,
 })

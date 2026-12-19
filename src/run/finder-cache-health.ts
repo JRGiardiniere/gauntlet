@@ -5,6 +5,7 @@ import type { ReviewPlan } from "../domain/review-plan.ts"
 import type { FinderResult } from "../assembly/finders.ts"
 import { UsageRow } from "../harness/harness-session.ts"
 import { finderPartitionsInPlan } from "./finder-partitions.ts"
+import { counted } from "./progress-text.ts"
 
 export interface FinderCacheHealth {
   readonly reuse: number
@@ -36,7 +37,7 @@ const firstEligibleUsage = (
 
 // Reconstruct scheduler partitions only to remove their cache-warming starters,
 // then measure the eligible followers as one run-wide operational signal.
-export const measureLowFinderCacheHealth = (
+export const measureFinderCacheHealth = (
   plan: ReviewPlan,
   results: ReadonlyArray<FinderResult>,
 ): FinderCacheHealth | undefined => {
@@ -51,12 +52,10 @@ export const measureLowFinderCacheHealth = (
       return usage === undefined ? [] : [usage]
     }))
 
-  if (eligible.length < 2) return undefined
+  if (eligible.length === 0) return undefined
   const totalPromptTokens = Array.reduce(eligible, 0, (total, usage) => total + usage.promptTokens)
   const totalCacheRead = Array.reduce(eligible, 0, (total, usage) => total + usage.cacheRead)
   const reuse = totalCacheRead / totalPromptTokens
-
-  if (reuse >= 0.5) return undefined
 
   return {
     reuse,
@@ -68,10 +67,33 @@ export const measureLowFinderCacheHealth = (
   }
 }
 
+export const lowFinderCacheHealth = (health: FinderCacheHealth | undefined) =>
+  health !== undefined && health.eligibleFollowerCount >= 2 && health.reuse < 0.5
+    ? health
+    : undefined
+
 const percentage = (reuse: number): string =>
   `${(reuse * 100).toFixed(1).replace(/\.0$/, "")}%`
 
 export const describeFinderCacheHealth = (
   health: FinderCacheHealth,
 ): string =>
-  `${percentage(health.reuse)} reuse across ${String(health.eligibleFollowerCount)} eligible followers; ${String(health.healthyFollowerCount)}/${String(health.eligibleFollowerCount)} at or above 80%`
+  `${percentage(health.reuse)} reuse across ${counted(health.eligibleFollowerCount, "eligible follower")}; ${String(health.healthyFollowerCount)}/${String(health.eligibleFollowerCount)} at or above 80%`
+
+export const describeFinderFirstRequests = (
+  plan: ReviewPlan,
+  health: FinderCacheHealth | undefined,
+): string => {
+  const followers = Array.reduce(finderPartitionsInPlan(plan), 0, (sum, group) => sum + group.length - 1)
+
+  if (followers === 0) return "no eligible followers"
+
+  const missing = followers - (health?.eligibleFollowerCount ?? 0)
+  const unavailable = `${counted(missing, "follower")} without first-request usage`
+
+  if (health === undefined) return unavailable
+
+  const measured = describeFinderCacheHealth(health)
+
+  return missing === 0 ? measured : `${measured} · ${unavailable}`
+}

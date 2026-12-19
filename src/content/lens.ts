@@ -220,6 +220,7 @@ interface FinderLensQuery {
 interface LensSource {
   readonly directory: string
   readonly name: LensName
+  readonly shipped: boolean
 }
 
 // Discovery records only identities and locations. Review selection decodes
@@ -261,7 +262,7 @@ const discoverFinderLensSources = Effect.fn(
           })
         }
 
-        catalog.set(decodedName, { directory, name: decodedName })
+        catalog.set(decodedName, { directory, name: decodedName, shipped: directory === shippedDirectory })
       }
     }
 
@@ -271,7 +272,7 @@ const discoverFinderLensSources = Effect.fn(
 // Shipped and project-local lenses remain one effective availability catalog,
 // but only names chosen by Default Lenses or the exact caller override are
 // decoded for a review. A project-local file is therefore available, not
-// implicitly selected.
+// implicitly selected. Only a shipped Lens can take Seat-specific wording.
 export const loadFinderLenses = Effect.fn("gauntlet.lens.load_finder_lenses")(
   function* ({ names, repoRoot }: FinderLensQuery) {
     const catalog = yield* discoverFinderLensSources(repoRoot)
@@ -301,7 +302,8 @@ export const loadFinderLenses = Effect.fn("gauntlet.lens.load_finder_lenses")(
 
     return yield* Effect.forEach(
       selectedSources,
-      (source) => loadLens(source.directory, source.name),
+      (source) =>
+        Effect.map(loadLens(source.directory, source.name), (lens) => ({ ...lens, shipped: source.shipped })),
       { concurrency: 4 },
     )
   },

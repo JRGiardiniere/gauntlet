@@ -1,14 +1,13 @@
 import { describe, expect, it, vi } from "@effect/vitest"
 import * as NodeServices from "@effect/platform-node/NodeServices"
-import { LLMClient, LLMEvent } from "@opencode/ai/effect"
-import { TestLLM } from "@opencode/ai/testing"
-import { llmClient } from "@opencode/core/effect/app-node-platform"
+import { StreamEvent } from "@opencode/ai/effect"
+import { compileRequest, TestAI, TestLLM } from "@opencode/ai/testing"
+import { aiClient } from "@opencode/core/effect/app-node-platform"
 import { AbsolutePath, Agent, Integration, Model, Provider, Session } from "@opencode/sdk/effect"
 import * as Array from "effect/Array"
 import * as ConfigProvider from "effect/ConfigProvider"
 import * as Effect from "effect/Effect"
 import * as FileSystem from "effect/FileSystem"
-import * as Layer from "effect/Layer"
 import * as Logger from "effect/Logger"
 import * as Option from "effect/Option"
 import * as Path from "effect/Path"
@@ -64,14 +63,14 @@ const usage = (input: number, cacheRead: number, output: number) => ({
 })
 
 const emitCall = (id: string, name: string, input: typeof FINDINGS | { readonly clusters: ReadonlyArray<never> }, tokens = usage(1_000, 0, 50)) =>
-  TestLLM.complete({ reason: { normalized: "tool-calls" }, usage: tokens }, LLMEvent.toolCall({ id, name, input }))
+  TestLLM.complete({ reason: "tool-calls", usage: tokens }, StreamEvent.toolCall({ id, name, input }))
 
 const textStop = (text: string, tokens = usage(900, 100, 20)) =>
   TestLLM.complete(
-    { reason: { normalized: "stop" }, usage: tokens },
-    LLMEvent.textStart({ id: "t" }),
-    LLMEvent.textDelta({ id: "t", text }),
-    LLMEvent.textEnd({ id: "t" }),
+    { reason: "stop", usage: tokens },
+    StreamEvent.textStart({ id: "t" }),
+    StreamEvent.textDelta({ id: "t", text }),
+    StreamEvent.textEnd({ id: "t" }),
   )
 
 // A booted Host whose model requests go to a fake.
@@ -84,10 +83,10 @@ const bootEmbedded = Effect.gen(function* () {
   )
 
   // No fallback: a request the test did not script fails the session.
-  const llm = yield* TestLLM.Test.pipe(Effect.provide(TestLLM.testLayer()))
+  const llm = yield* TestLLM.Test.pipe(Effect.provide(TestLLM.layer()))
 
   const host = yield* bootHost(paths, ModelCatalog.File({ path: FIXTURE_CATALOG }), [
-    llmClient.replace(Layer.succeed(LLMClient.Service, llm)),
+    aiClient.replace(TestAI.layer(llm)),
   ])
 
   yield* host.client.integration.connect.key({
@@ -133,8 +132,8 @@ describe("an AgentInvocation session on the embedded Host", () => {
       yield* llm.push(
         // A read, then the emit in the next step.
         TestLLM.complete(
-          { reason: { normalized: "tool-calls" }, usage: usage(1_200, 0, 30) },
-          LLMEvent.toolCall({ id: "read-1", name: "read", input: { path: "alpha.txt" } }),
+          { reason: "tool-calls", usage: usage(1_200, 0, 30) },
+          StreamEvent.toolCall({ id: "read-1", name: "read", input: { path: "alpha.txt" } }),
         ),
         emitCall("emit-1", "emit_findings", FINDINGS, usage(200, 1_200, 40)),
       )
@@ -227,6 +226,81 @@ describe("an AgentInvocation session on the embedded Host", () => {
       expect(Array.map(finderRequest?.system ?? [], (part) => part.text)).toEqual(["fixture finder system prompt"])
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)), SLOW)
 
+  it.live("routes DeepSeek through Go and keeps the Finder prefix across sessions", () =>
+    Effect.gen(function* () {
+      const { host, llm, finder } = yield* embedded
+      yield* host.client.integration.connect.key({
+        location: host.location,
+        integrationID: Integration.ID.make("opencode-go"),
+        key: "sk-test-go",
+      })
+
+      const fs = yield* FileSystem.FileSystem
+      const spec = { ...finder("shared"), seat: "opencode-go/deepseek-v4.1-flash:low" }
+
+      for (const id of ["first", "second"]) {
+        yield* llm.push(emitCall(id, "emit_findings", FINDINGS))
+        const workspace = yield* fs.makeTempDirectoryScoped()
+        const session = yield* host.openSession({ ...spec, invocationId: id, workspace })
+        const turn = yield* session.turn(id)
+        expect(turn.end).toEqual(TurnEnd.Emitted({ raw: FINDINGS }))
+      }
+
+      const requests = yield* llm.requests()
+      expect(requests).toHaveLength(2)
+
+      for (const request of requests) {
+        const compiled = yield* compileRequest(request)
+        expect(compiled.model.api.baseURL).toBe("https://opencode.ai/inference/go/openai/v1")
+        expect(compiled.body).toMatchObject({
+          model: "deepseek-v4.1-flash",
+          reasoning_effort: "low",
+          messages: [
+            { role: "system", content: spec.systemPrompt },
+            { role: "user", content: expect.any(String) },
+          ],
+        })
+        expect(request.http?.headers?.["x-opencode-session"]).toBe("shared")
+      }
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)), SLOW)
+
+  it.live("adds each inspection reminder once, only to its own session, without stopping tool use", () =>
+    Effect.gen(function* () {
+      const { host, llm, finder } = yield* embedded
+
+      for (const id of ["guided", "plain"]) {
+        yield* llm.push(
+          ...Array.map([1, 2, 3], (step) => TestLLM.complete(
+            { reason: "tool-calls", usage: usage(1_000, 0, 30) },
+            StreamEvent.toolCall({ id: `${id}-${step}`, name: "read", input: { path: "alpha.txt" } }),
+          )),
+          emitCall(id, "emit_findings", FINDINGS),
+        )
+        const spec = finder("shared")
+
+        const session = yield* host.openSession(id === "guided"
+          ? { ...spec, stepReminders: { 1: "FIRST-CHECK", 2: "SECOND-CHECK" } }
+          : spec)
+
+        const turn = yield* session.turn("review")
+        expect(turn.end).toEqual(TurnEnd.Emitted({ raw: FINDINGS }))
+        expect(turn.toolCalls.total).toBe(3)
+      }
+
+      const requests = yield* llm.requests()
+
+      const reminders = yield* Effect.forEach(requests, (request) => Effect.gen(function* () {
+        const { body } = yield* compileRequest(request)
+
+        return toJson(body).match(/(?:FIRST|SECOND)-CHECK/g) ?? []
+      }))
+
+      expect(reminders).toEqual([
+        [], ["FIRST-CHECK"], ["FIRST-CHECK", "SECOND-CHECK"], ["FIRST-CHECK", "SECOND-CHECK"],
+        [], [], [], [],
+      ])
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)), SLOW)
+
   it.live("sends every session of a cache group the group's key", () =>
     Effect.gen(function* () {
       const { host, llm, finder } = yield* embedded
@@ -242,7 +316,7 @@ describe("an AgentInvocation session on the embedded Host", () => {
       }
 
       const requests = yield* llm.requests()
-      const headers = Array.map(requests, (request) => request.headers ?? {})
+      const headers = Array.map(requests, (request) => request.http?.headers ?? {})
       expect(Array.map(headers, (sent) => sent["session-id"] ?? sent["x-session-affinity"])).toEqual([
         "run-finders-1",
         "run-finders-1",
@@ -414,8 +488,8 @@ describe("a review of a repo carrying its own agent config", () => {
 
       yield* llm.push(
         TestLLM.complete(
-          { reason: { normalized: "tool-calls" }, usage: usage(1_000, 0, 50) },
-          ...Array.map(calls, ([id, name, input]) => LLMEvent.toolCall({ id, name, input })),
+          { reason: "tool-calls", usage: usage(1_000, 0, 50) },
+          ...Array.map(calls, ([id, name, input]) => StreamEvent.toolCall({ id, name, input })),
         ),
         emitCall("emit-1", "emit_findings", FINDINGS),
       )
@@ -519,8 +593,8 @@ const runCalls = (snapshot: string, calls: ReadonlyArray<ToolCall>) =>
 
     yield* llm.push(
       TestLLM.complete(
-        { reason: { normalized: "tool-calls" }, usage: usage(1_000, 0, 50) },
-        ...Array.map(calls, ([id, name, input]) => LLMEvent.toolCall({ id, name, input })),
+        { reason: "tool-calls", usage: usage(1_000, 0, 50) },
+        ...Array.map(calls, ([id, name, input]) => StreamEvent.toolCall({ id, name, input })),
       ),
       emitCall("emit-1", "emit_findings", FINDINGS),
     )
@@ -598,7 +672,7 @@ describe("the read tools over the Caller's installed dependencies", () => {
 })
 
 describe("Code Mode and provider-aware hybrid inspection", () => {
-  it("gives Claude seats read-only Code Mode and non-Claude seats native read-only tools", () => {
+  it("uses read-only Code Mode for Claude in the shared inspection policy", () => {
     expect(readOnlyToolsFor("claude-code/opus:medium")).toEqual(READ_ONLY_CODEMODE_TOOLS)
     expect(readOnlyToolsFor("claude-agent/opus:medium")).toEqual(READ_ONLY_CODEMODE_TOOLS)
     expect(readOnlyToolsFor("openai/gpt-6.2-sol:medium")).toEqual(READ_ONLY_TOOLS)
@@ -616,8 +690,8 @@ describe("Code Mode and provider-aware hybrid inspection", () => {
 
       yield* llm.push(
         TestLLM.complete(
-          { reason: { normalized: "tool-calls" }, usage: usage(1_000, 0, 40) },
-          LLMEvent.toolCall({
+          { reason: "tool-calls", usage: usage(1_000, 0, 40) },
+          StreamEvent.toolCall({
             id: "exec-batch",
             name: "execute",
             input: {
@@ -635,7 +709,7 @@ describe("Code Mode and provider-aware hybrid inspection", () => {
               return { file, hits, files, shellState }`,
             },
           }),
-          LLMEvent.toolCall({
+          StreamEvent.toolCall({
             id: "exec-missing",
             name: "execute",
             input: { code: `await tools.read({ path: "missing.txt" })` },
@@ -671,8 +745,8 @@ describe("Code Mode and provider-aware hybrid inspection", () => {
 
       yield* llm.push(
         TestLLM.complete(
-          { reason: { normalized: "tool-calls" }, usage: usage(1_000, 0, 50) },
-          LLMEvent.toolCall({
+          { reason: "tool-calls", usage: usage(1_000, 0, 50) },
+          StreamEvent.toolCall({
             id: "exec-verify",
             name: "execute",
             input: {
@@ -687,7 +761,7 @@ describe("Code Mode and provider-aware hybrid inspection", () => {
               }`,
             },
           }),
-          LLMEvent.toolCall({
+          StreamEvent.toolCall({
             id: "exec-missing-deps",
             name: "execute",
             input: { code: `await tools.shell({ command: "ls", workdir: "node_modules" })` },

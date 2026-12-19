@@ -10,8 +10,8 @@ flags documented-but-unexercised.
 **Amended for v2 (#196–#201, ADR-0010).** There is one Host and one way to
 start a Run, the CLI, so where this ADR speaks of "both Hosts" or the Mod
 (`/gauntlet`, `~/.gauntlet/mod/`, per-Host Recipe Catalogs and Seat schemas),
-read the CLI alone. The commands are `review`, `deliver`, `config`, `login`
-and `upgrade`; there is no `gauntlet mcp` (#202), `page` or `brief`. `--spec`
+read the CLI alone. The commands are `review`, `compare`, `deliver`, `config`,
+`login` and `upgrade`. There is no `gauntlet mcp` (#202), `page` or `brief`. `--spec`
 is the only Specification Source: `--github-spec` and the automatic Linear
 and GitHub closing-issue resolution are gone, and the Caller fetches any issue
 itself. Related files are off unless `--related-files` is passed. Pi is gone:
@@ -26,12 +26,21 @@ gauntlet review [target] [--working-tree] [--recipe <name>] [--lenses <a,b>] [--
   [target] = <number>                 a pull request
            | <base>[..<head>]         a commit range, any committish on either end
            | (omitted)                the uncommitted changes against HEAD
+gauntlet compare [target] [--working-tree] [--recipes <a,b,...>] [--lenses <a,b>] [--spec <file>]
+                 [--related-files | --no-related-files] [--repo <path>]
+gauntlet login [chatgpt|opencode]
 gauntlet deliver <run-id>
 gauntlet config
 gauntlet config init
 gauntlet config set <key> <value...>
 gauntlet config unset <key>
 ```
+
+The local `compare` command submits one Run per distinct Recipe on a single
+snapshot. It defaults to `high,deepseek-high`. Each Run has its own worktree
+and Dossier. The CLI prints one digest after all Runs settle and stores
+`comparison.md` with the first successful Run. A failed Run makes the command
+exit 1 while preserving the results from completed Runs.
 
 Amended per #159: one syntax for both Hosts. `review` and `deliver` are the
 same words in the Mod (`/gauntlet [target] …`, `/gauntlet deliver <run-id>`),
@@ -198,14 +207,13 @@ Standards Manifests and the update cache stay shared, and both Hosts' runs land
 in `~/.gauntlet/runs` unless that Host's own `runs-root` moves them.
 
 Amended per #197 (v2, embedded OpenCode Host): with the Mod retired, one Recipe
-Catalog holds Seats for both providers. A `claude-code/` Seat names a Claude
+Catalog holds Seats for all providers. A `claude-code/` Seat names a Claude
 model alias run through OpenCode's `claude-agent` provider on the installed
 `claude` login; `+fast` names OpenAI's `<model>-fast` model. `config init`
 seeds `claude-low`, `claude-medium` and `claude-high` (Sonnet medium, Opus
-medium, Opus high) beside the OpenAI four, and on an already valid
-configuration it adds only those three recipes, shipped after configurations
-existed, when their files are missing: earlier presets a person deleted are not
-restored, and no existing file is overwritten. `gauntlet upgrade` picks Seat
+medium, Opus high) beside the OpenAI four. OpenCode Go support adds
+`deepseek-high`. On a valid configuration, `config init` adds missing Claude
+and DeepSeek recipes and leaves existing files alone. `gauntlet upgrade` picks Seat
 upgrades from the Host's model list instead of refreshing Pi's catalog.
 
 Lens selections express membership, not priority or execution order. Planning

@@ -28,7 +28,7 @@ import {
   SignInStatus,
 } from "./host.ts"
 
-// What a Run needs from OpenCode: an agent, the two providers, read/grep/glob
+// What a Run needs from OpenCode: an agent, the providers, read/grep/glob
 // plus verification shell (exposed directly or inside Code Mode `execute`),
 // and the prompt and config plugins they lean on. `-*` also drops SDK plugins,
 // so Gauntlet's own plugin is listed too.
@@ -42,6 +42,7 @@ export const KEPT_PLUGINS = [
   "opencode.provider.chatgpt",
   "opencode.provider.openai",
   "opencode.provider.openai-context-caps",
+  "opencode.provider.opencode",
   "opencode.provider.prompt-cache-key",
   "opencode.prompt.anthropic",
   "opencode.prompt.openai",
@@ -56,7 +57,12 @@ const OPENAI = Integration.ID.make("openai")
 
 const CLAUDE = Integration.ID.make("claude-agent")
 
-const CHATGPT_METHOD = Integration.MethodID.make("chatgpt-token-sharing")
+const OPENCODE = Integration.ID.make("opencode")
+
+const SIGN_IN = {
+  chatgpt: { integrationID: OPENAI, methodID: Integration.MethodID.make("chatgpt-token-sharing") },
+  opencode: { integrationID: OPENCODE, methodID: Integration.MethodID.make("device") },
+}
 
 const CLAUDE_METHOD = Integration.MethodID.make("claude-login")
 
@@ -66,8 +72,6 @@ const READY_TIMEOUT = Duration.seconds(30)
 
 // Past OpenCode's own 30-second start timeout for `claude`.
 const CLAUDE_PROBE_TIMEOUT = Duration.seconds(45)
-
-const attempt = (attemptID: string) => Integration.AttemptID.make(attemptID)
 
 const hostError = (operation: string) => (cause: unknown) =>
   HostError.make({
@@ -149,7 +153,7 @@ const hostOverrides = (paths: HostPaths, path: Path.Path, content: string) => [
     InstructionDiscovery.configured({ project: false, global: false, claude: false }),
   ),
   SessionInstructions.node.replace(
-    Layer.succeed(SessionInstructions.Service, SessionInstructions.Service.of({ load: () => Effect.void })),
+    Layer.succeed(SessionInstructions.Service, SessionInstructions.Service.of({ discover: () => Effect.void })),
   ),
   SessionRestart.node.replace(
     Layer.succeed(SessionRestart.Service, SessionRestart.Service.of({ resumeSuspendedSessions: Effect.void })),
@@ -244,7 +248,7 @@ export const bootHost = Effect.fn("Host.boot")(function* (
         onSuccess: (response) => {
           const ids = new Set<string>(Array.map(response.data, (info) => info.id))
 
-          return ids.has(OPENAI) && ids.has(CLAUDE)
+          return ids.has(OPENAI) && ids.has(CLAUDE) && ids.has(OPENCODE)
         },
         onFailure: hostError("activate plugins"),
       }),
@@ -298,37 +302,35 @@ export const bootHost = Effect.fn("Host.boot")(function* (
     openSession: sessions.open,
     listModels: models,
     connection,
-    chatGptSignIn: {
-      start: client.integration.oauth
-        .connect({ location, integrationID: OPENAI, methodID: CHATGPT_METHOD })
-        .pipe(
-          Effect.mapBoth({
-            onSuccess: (response): SignInAttempt => ({
-              attemptID: response.data.attemptID,
-              url: response.data.url,
-              instructions: response.data.instructions,
-              paste: response.data.paste === true || response.data.mode === "code",
-            }),
-            onFailure: hostError("start sign-in"),
-          }),
-        ),
-      status: (attemptID) =>
-        client.integration.oauth.status({ location, integrationID: OPENAI, attemptID: attempt(attemptID) }).pipe(
+    startSignIn: (provider) => Effect.gen(function* () {
+      const { integrationID, methodID } = SIGN_IN[provider]
+
+      const { data } = yield* client.integration.oauth.connect({ location, integrationID, methodID }).pipe(
+        Effect.mapError(hostError("start sign-in")),
+      )
+
+      const attempt = { location, integrationID, attemptID: data.attemptID }
+
+      return {
+        url: data.url,
+        instructions: data.instructions,
+        acceptsRedirect: data.paste === true || data.mode === "code",
+        status: client.integration.oauth.status(attempt).pipe(
           Effect.mapBoth({
             onSuccess: (response) => toSignInStatus(response.data),
             onFailure: hostError("sign-in status"),
           }),
         ),
-      paste: (attemptID, code) =>
-        client.integration.oauth.complete({ location, integrationID: OPENAI, attemptID: attempt(attemptID), code }).pipe(
-          Effect.as<PasteResult>(PasteResult.Accepted()),
-          Effect.catchTag("InvalidRequestError", (refused) =>
-            Effect.succeed<PasteResult>(PasteResult.Rejected({ reason: refused.message }))),
-          Effect.mapError(hostError("complete sign-in")),
-        ),
-      cancel: (attemptID) =>
-        client.integration.oauth.cancel({ location, integrationID: OPENAI, attemptID: attempt(attemptID) }).pipe(Effect.ignore),
-    },
+        paste: (code) =>
+          client.integration.oauth.complete({ ...attempt, code }).pipe(
+            Effect.as<PasteResult>(PasteResult.Accepted()),
+            Effect.catchTag("InvalidRequestError", (refused) =>
+              Effect.succeed<PasteResult>(PasteResult.Rejected({ reason: refused.message }))),
+            Effect.mapError(hostError("complete sign-in")),
+          ),
+        cancel: client.integration.oauth.cancel(attempt).pipe(Effect.ignore),
+      } satisfies SignInAttempt
+    }),
   }
 
   // The raw client serves the Host's own tests.

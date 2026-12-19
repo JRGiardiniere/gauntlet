@@ -1,9 +1,19 @@
 import * as Array from "effect/Array"
 import * as Console from "effect/Console"
+import * as Context from "effect/Context"
 import * as DateTime from "effect/DateTime"
 import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
 import { type AgentUsage, Termination } from "../domain/agent-outcome.ts"
+
+export const ProgressPrefix = Context.Reference<string>("gauntlet/ProgressPrefix", {
+  defaultValue: () => "",
+})
+
+export const narrate = Effect.fn("Progress.narrate")(function* (text: string) {
+  const prefix = yield* ProgressPrefix
+  yield* Console.error(`gauntlet: ${prefix}${text}`)
+})
 
 // A progress line of a Run's stages: on stderr, and in the Run's run.log,
 // since a Run's own logs go only to that file. `logged` follows the line in
@@ -12,7 +22,7 @@ export const runProgress = Effect.fn("Progress.report")(function* (
   text: string,
   logged?: string,
 ) {
-  yield* Console.error(`gauntlet: ${text}`)
+  yield* narrate(text)
   yield* Effect.log(logged === undefined ? text : `${text} · ${logged}`)
 })
 

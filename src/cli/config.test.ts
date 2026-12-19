@@ -122,6 +122,7 @@ describe("gauntlet config init", () => {
         "claude-high.json",
         "claude-low.json",
         "claude-medium.json",
+        "deepseek-high.json",
         "high.json",
         "low.json",
         "medium.json",
@@ -157,11 +158,13 @@ describe("gauntlet config init", () => {
       expect(claudeMedium).toEqual({ default: "claude-code/opus:medium" })
       const claudeHigh = yield* readRecipe("claude-high")
       expect(claudeHigh).toEqual({ default: "claude-code/opus:high" })
+      const deepseekHigh = yield* readRecipe("deepseek-high")
+      expect(deepseekHigh).toEqual({ default: "opencode-go/deepseek-v4.1-flash:high" })
       const settings = yield* readSettings(fixture)
       expect(settings).toEqual({
         "default-recipe": "medium",
         "default-lenses": INITIAL_DEFAULT_LENSES,
-        favorites: ["quick", "low", "medium", "high", "claude-low", "claude-medium", "claude-high"],
+        favorites: ["quick", "low", "medium", "high", "claude-low", "claude-medium", "claude-high", "deepseek-high"],
       })
       const initOutput = yield* stdout()
       expect(initOutput).toContain("initialized")
@@ -176,7 +179,7 @@ describe("gauntlet config init", () => {
       expect(settingsAfter).toBe(settingsBefore)
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)))
 
-  it.effect("adds the newly shipped Claude recipes to an existing configuration, restoring nothing and overwriting nothing", () =>
+  it.effect("adds the newly shipped recipes to an existing configuration, restoring nothing and overwriting nothing", () =>
     Effect.gen(function* () {
       const fixture = yield* makeFixture
       const fs = yield* FileSystem.FileSystem
@@ -196,12 +199,13 @@ describe("gauntlet config init", () => {
       const exit = yield* config(fixture, "init")
       expect(exit).toBe(0)
       const output = yield* stdout()
-      expect(output).toContain("added recipes claude-low, claude-medium to")
+      expect(output).toContain("added recipes claude-low, claude-medium, deepseek-high to")
       const entries = yield* fs.readDirectory(fixture.recipesDirectory)
       expect(entries.sort()).toEqual([
         "claude-high.json",
         "claude-low.json",
         "claude-medium.json",
+        "deepseek-high.json",
         "medium.json",
       ])
       const claudeHigh = yield* fs.readFileString(path.join(fixture.recipesDirectory, "claude-high.json"))

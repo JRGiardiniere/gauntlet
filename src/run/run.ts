@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect"
 import * as Match from "effect/Match"
 import type * as PlatformError from "effect/PlatformError"
 import * as Schema from "effect/Schema"
+import * as Semaphore from "effect/Semaphore"
 import {
   type RecipeCatalogError,
   type RecipeSelectionError,
@@ -12,6 +13,7 @@ import {
 import { resolveRunsRoot, type SettingsError } from "../config/settings.ts"
 import type { ContentLoadError } from "../content/lens.ts"
 import type { PromptAssemblyError } from "../content/prompt-template.ts"
+import { renderDigest } from "../render/digest.ts"
 import type { CoverageGap } from "../domain/dossier.ts"
 import { deliverCompletedRun, DeliveryError } from "../delivery/delivery.ts"
 import type {
@@ -29,16 +31,17 @@ import {
   describeArtifactWrite,
   describePlatformError,
 } from "./artifact.ts"
+import { ProgressPrefix } from "./progress-text.ts"
 import { executeReviewPlan } from "./review-executor.ts"
 import { loadRun, type RunError, type RunPaths } from "./run-record.ts"
 import {
   submit,
+  submitComparison,
   type SubmissionError,
   type SubmissionRequest,
 } from "./submission.ts"
 
-// The Run module: the two things a caller asks of Gauntlet, reviewing a
-// request and delivering a finished Run, each answered as data. Nothing here
+// Review, comparison and delivery each answer as data. Nothing here
 // prints a result or names a command; the CLI words what comes back (#159).
 
 // What a review asks for, as the review syntax types it.
@@ -155,7 +158,7 @@ export const review = Effect.fn("Run.review")(
 
     const loaded = yield* submit({ ...request, addendum })
 
-    const { coverageGaps, digest } = yield* executeReviewPlan({
+    const { dossier, accounting } = yield* executeReviewPlan({
       ...loaded,
       startedAt,
     })
@@ -163,8 +166,8 @@ export const review = Effect.fn("Run.review")(
     return {
       runId: loaded.plan.runId,
       paths: loaded.paths,
-      digest,
-      coverageGaps,
+      digest: renderDigest(loaded.plan, dossier, accounting, loaded.paths.dossierMarkdown),
+      coverageGaps: dossier.coverageGaps,
     } satisfies Reviewed
   },
   (effect, request) =>
@@ -173,6 +176,43 @@ export const review = Effect.fn("Run.review")(
       Effect.provideService(InvocationDirectory, request.directory),
     ),
 )
+
+export interface CompareRequest extends Omit<ReviewRequest, "recipeName"> {
+  readonly recipeNames: ReadonlyArray<string>
+}
+
+export const compare = Effect.fn("Run.compare")(
+  function* (request: CompareRequest) {
+    const startedAt = yield* DateTime.now
+
+    const addendum = request.specPath === undefined
+      ? undefined
+      : yield* loadCallerAddendum(request.specPath)
+
+    const runs = yield* submitComparison({ ...request, addendum }, request.recipeNames)
+
+    // Git can read another worktree's metadata mid-add or mid-remove.
+    // Serialize only those commands within this comparison.
+    const worktrees = yield* Semaphore.make(1)
+    const withWorktreeLock = worktrees.withPermits(1)
+
+    // A refused invocation in one Run must leave the other Runs free to finish.
+    return yield* Effect.forEach(runs, ({ name, plan, paths }) =>
+      executeReviewPlan({ plan, paths, startedAt, withWorktreeLock }).pipe(
+        Effect.provideService(ProgressPrefix, `[${name}] `),
+        Effect.mapError(refusalOf),
+        Effect.result,
+        Effect.map((result) => ({ name, plan, paths, result })),
+      ), { concurrency: "unbounded" })
+  },
+  (effect, request) =>
+    effect.pipe(
+      Effect.mapError(refusalOf),
+      Effect.provideService(InvocationDirectory, request.directory),
+    ),
+)
+
+export type Comparison = Effect.Success<ReturnType<typeof compare>>
 
 // Posts a completed pull-request Run's Dossier, answering its receipt; a Run
 // already posted answers the receipt it has.

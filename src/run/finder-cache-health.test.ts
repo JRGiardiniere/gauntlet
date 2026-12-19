@@ -11,7 +11,7 @@ import type { Seat } from "../domain/recipe.ts"
 import type { ReviewSpecification } from "../domain/review-specification.ts"
 import { ReviewTarget } from "../domain/review-target.ts"
 import type { FindingsOutput } from "../harness/output-contract.ts"
-import { measureLowFinderCacheHealth } from "./finder-cache-health.ts"
+import { describeFinderFirstRequests, lowFinderCacheHealth, measureFinderCacheHealth } from "./finder-cache-health.ts"
 
 const SEAT = "fixture/cache-model:low" as const
 
@@ -120,7 +120,22 @@ const result = (
   rawRows: ReadonlyArray<Schema.Json>,
 ): FinderResult => ({ lens: plannedLens, outcome: outcome(rawRows) })
 
+const measureLowFinderCacheHealth = (review: ReviewPlan, results: ReadonlyArray<FinderResult>) =>
+  lowFinderCacheHealth(measureFinderCacheHealth(review, results))
+
 describe("Finder cache health", () => {
+  it("distinguishes missing measurements from plans with no followers", () => {
+    expect(describeFinderFirstRequests(plan, undefined)).toBe("7 followers without first-request usage")
+    const health = measureFinderCacheHealth(plan, [result(standardHealthy, [rawUsage(5, 95)])])
+    expect(describeFinderFirstRequests(plan, health))
+      .toBe("95% reuse across 1 eligible follower; 1/1 at or above 80% · 6 followers without first-request usage")
+  })
+
+  it("includes even one healthy follower in comparison data", () => {
+    expect(measureFinderCacheHealth(plan, [result(standardHealthy, [rawUsage(5, 95)])]))
+      .toEqual({ reuse: 0.95, eligibleFollowerCount: 1, healthyFollowerCount: 1 })
+  })
+
   it("measures one run-wide low-reuse signal from eligible followers", () => {
     const results = [
       result(standardStarter, [rawUsage(100, 0)]),

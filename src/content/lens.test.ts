@@ -132,6 +132,7 @@ describe("lens content", () => {
           name: "selected",
           promptText: "selected prompt\n",
           finderClass: "specific",
+          shipped: true,
         }])
 
         const catalogFailure = yield* loadFinderLensCatalog(repo).pipe(

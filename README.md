@@ -19,9 +19,11 @@ Findings arrive in a report called a dossier, every bug claim carries a verdict
 Runs on an embedded OpenCode Host, so Claude and OpenAI models mix freely across
 a review's stages, and special care was taken to make sure it caches well.
 Finders and Judges get read-only `read`, `grep`, and `glob` over a frozen
-snapshot of your change (plus the `node_modules` you have installed) — batched
-through OpenCode Code Mode (`execute`) on Claude seats and direct on OpenAI and
-other models. Verifiers also get `tools.shell` inside Code Mode (running as the
+snapshot of your change (plus the `node_modules` you have installed).
+Claude Finders and Judges and regular Go DeepSeek V4.1 Flash High and Low
+Finders batch inspections through OpenCode Code Mode (`execute`). Other
+read-only agents call the tools directly.
+Verifiers also get `tools.shell` inside Code Mode (running as the
 caller in the snapshot working directory, with Git repository-selection
 variables scrubbed) to run targeted empirical checks. Gauntlet is for internal
 repositories and PRs you trust: the snapshot is a working directory, not a
@@ -64,6 +66,22 @@ or touched. On a machine you reach remotely, paste the URL the browser was
 redirected to when it asks. To use an OpenAI API key instead, set
 `OPENAI_API_KEY` in the environment; no login is needed.
 
+**OpenCode Go Seats.** Run `gauntlet login opencode` and open the link on
+any device. Confirm the code and select the workspace with your Go
+subscription. Gauntlet stores this login separately from the OpenCode CLI.
+The `deepseek-high` recipe uses `opencode-go/deepseek-v4.1-flash:high`.
+Each invocation on that Seat has 20 minutes including corrective turns.
+Other Seats retain the 10-minute deadline.
+Signing in leaves the Default Recipe unchanged.
+
+On regular Go Flash High and Low, Finders group independent lookups in
+read-only Code Mode. After 12 and 24 model steps, a reminder asks the Finder
+to finish its assigned checks and report supported findings. It can keep
+inspecting code if needed. Seven shipped Lenses ask these Finders to focus
+on relevant checks. Project Lenses keep their own text. The Fast variant
+(`high+fast`) runs on a separate
+model ID and uses more Go allowance. Gauntlet never switches to it automatically.
+
 **Claude Seats** (`claude-low`, `claude-medium`, `claude-high`) need Claude
 Code's `claude` installed and logged in (`claude auth login`); Gauntlet runs
 it on your Claude plan with all of Claude Code's own tools off. Gauntlet
@@ -73,12 +91,58 @@ executable when it isn't there, or when `claude` is a version-manager shim
 `OPENCODE_CLAUDE_PATH=~/.local/share/mise/installs/claude/latest/claude`.
 OpenAI-only use needs no `claude`.
 
-On an existing, valid configuration, `gauntlet config init` adds the Claude
-recipes if they are missing, and never overwrites a recipe you have.
+On an existing, valid configuration, `gauntlet config init` adds missing Claude
+and DeepSeek recipes and leaves existing recipes and settings alone.
 
 **Output.** A review prints a short digest: findings grouped by Review
 Priority (P3s counted, not listed), coverage gaps, and tokens and cache hit
 rate per Stage, then the path to the full `dossier.md`.
+
+## Compare recipes
+
+On an older installation, run `gauntlet config init` once to add the missing
+`deepseek-high` recipe. Sign in with `gauntlet login opencode` for Go.
+
+```sh
+gauntlet compare                                  # high and deepseek-high on uncommitted changes
+gauntlet compare main --working-tree              # include commits since branching from main
+gauntlet compare 42 --recipes medium,high,deepseek-high
+```
+
+Each recipe runs a full review in parallel, with its own worktree, log and
+dossier. Git adds and removes the worktrees one at a time within the
+comparison. Gauntlet resolves the target once and shares the frozen diff,
+working-tree patch, Lens selection and specification across runs. Each
+plan records the exact instructions for its Finder Seats. You can resume
+editing once the run IDs appear. Keep installed dependencies in place while
+the reviews run, since the worktrees link to the same `node_modules`.
+
+Use the same targets, `--repo`, `--lenses`, `--spec` and `--related-files` as
+`review`. Supply two or more distinct names with `--recipes` to change the
+pair or compare more recipes. Comparisons stay local, even for a PR.
+
+Wait for one command to exit. Progress goes to stderr. After all recipes
+finish, stdout gives the agent one digest with P1 and P2 entries, counts
+for lower or missing priorities, coverage gaps and one report path.
+Identical entries share a line with their recipe names. Different summaries
+stay visible even if they point to the same code.
+
+`comparison.md` lives beside the first successful recipe's dossier in
+the requested order. It links to all completed dossiers and groups
+findings and unresolved entries by exact file and line.
+Compare the summaries within a group for differences in diagnosis or priority.
+Two bugs can share a line, and two recipes can cite different lines for the
+same bug. Entries without a line number appear separately.
+
+Each recipe shows elapsed time, token usage and overall cache reads. The
+Finder first-request figure measures cache reuse on the first request of
+each eligible Finder after its group's starter. The count shows how many
+of those requests reused at least 80% of their prompt. Followers with
+missing usage are counted separately.
+
+A failed run leaves the others running and exits the command with status 1
+after they finish. Coverage gaps mark the comparison incomplete. As with
+`review`, a run with gaps still counts as a completed review.
 
 ## Upgrading from v1
 

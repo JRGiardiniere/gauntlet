@@ -14,13 +14,12 @@ import {
   type AgentUsage,
   Termination,
 } from "../domain/agent-outcome.ts"
-import type { Seat } from "../domain/recipe.ts"
 import {
   AdapterContractViolation,
+  type AgentSpec,
   type EmitToolSpec,
   type HarnessSession,
   HarnessSessionFactory,
-  type InspectionTool,
   type InvocationFailure,
   InvocationSetupError,
   TurnEnd,
@@ -45,16 +44,9 @@ const MAX_CORRECTIVE_TURNS = 2
 // the cut turn had spent.
 const CUT_SHORT_GRACE = Duration.seconds(10)
 
-export interface InvokeInput<O> {
-  readonly invocationId: string
-  readonly role: string
-  readonly seat: Seat
-  readonly workspace: string
-  readonly systemPrompt: string
+export interface InvokeInput<O> extends Omit<AgentSpec, "emit"> {
   readonly prompt: string
-  readonly tools: ReadonlyArray<InspectionTool>
   readonly contract: OutputContract<O>
-  readonly cacheGroup?: string
   readonly deadlineMillis: number
 }
 
@@ -217,6 +209,7 @@ const invokeInternal = <O>(
       systemPrompt: input.systemPrompt,
       tools: input.tools,
       emit: emitToolSpec(input.contract),
+      stepReminders: input.stepReminders,
     }
 
     const cutShort = yield* Ref.make<ReadonlyArray<UsageRow>>([])

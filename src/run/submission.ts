@@ -4,13 +4,14 @@ import * as Data from "effect/Data"
 import * as Effect from "effect/Effect"
 import * as Option from "effect/Option"
 import * as Schema from "effect/Schema"
-import { CatalogEntry, listRecipes, resolveReviewRecipe } from "../config/recipe-catalog.ts"
+import { CatalogEntry, listRecipes, resolveReviewRecipe, selectRecipeFrom, type ValidRecipeEntry } from "../config/recipe-catalog.ts"
 import { loadSettings, resolveRunsRoot } from "../config/settings.ts"
 import { loadGoverningStandardsBlock } from "../config/standards-manifest.ts"
+import { finderWorkspacePolicy, loadLensWording } from "../content/finder-prompt.ts"
 import { loadFinderLenses } from "../content/lens.ts"
 import { STANDARDS_LENS_NAME } from "../domain/finder-selection.ts"
 import { resolveLensNames } from "../domain/lens-selection.ts"
-import { finderSeat, stageSeat } from "../domain/recipe.ts"
+import { finderSeat, type Recipe, stageSeat } from "../domain/recipe.ts"
 import {
   candidateCapForLens,
   FrozenLens,
@@ -32,10 +33,7 @@ import {
   type LoadedRun,
 } from "./run-record.ts"
 
-// Submission turns a caller's review request into a persisted Run
-// (GLOSSARY.md): one entry point, a parsed SubmissionRequest in, the loaded
-// Run out. Submission ends when the Run is persisted — execution and
-// delivery stay with the caller.
+// Resolve shared inputs once, then persist one independent Run per Recipe.
 
 // Assembly refusals — the request parsed but no Run can be assembled from it.
 export class SubmissionError extends Schema.TaggedError<
@@ -75,10 +73,12 @@ export interface SubmissionRequest {
   readonly relatedFiles?: boolean
 }
 
+type Verb = "review" | "compare"
+
 // A commit target that does not resolve but names a Recipe is most likely a
 // recipe written where the target goes. The catalog is read only then, and a
 // catalog that cannot be read leaves the failure as it was.
-const hintRecipe = (written: string) => (failure: TargetUnresolvable) =>
+const hintRecipe = (written: string, verb: Verb) => (failure: TargetUnresolvable) =>
   listRecipes().pipe(
     Effect.map((entries) =>
       Array.some(entries, (entry) =>
@@ -89,7 +89,9 @@ const hintRecipe = (written: string) => (failure: TargetUnresolvable) =>
       Effect.fail(
         named
           ? TargetUnresolvable.make({
-            reason: `${failure.reason}; did you mean --recipe ${written}?`,
+            reason: verb === "compare"
+              ? `${failure.reason} — did you mean --recipes ${written},<other>?`
+              : `${failure.reason}; did you mean --recipe ${written}?`,
             cause: failure.cause,
           })
           : failure,
@@ -98,7 +100,7 @@ const hintRecipe = (written: string) => (failure: TargetUnresolvable) =>
   )
 
 const resolveTarget = Effect.fn("gauntlet.submission.resolve_target")(
-  function* (request: SubmissionTargetRequest) {
+  function* (request: SubmissionTargetRequest, verb: Verb) {
     const directory = yield* InvocationDirectory
 
     if (SubmissionTargetRequest.$is("PullRequest")(request)) {
@@ -111,7 +113,7 @@ const resolveTarget = Effect.fn("gauntlet.submission.resolve_target")(
       yield* progress(`resolving ${request.range} review target`)
 
       return yield* resolveCommitsTarget(directory, request.range).pipe(
-        Effect.catchTag("TargetUnresolvable", hintRecipe(request.range)),
+        Effect.catchTag("TargetUnresolvable", hintRecipe(request.range, verb)),
       )
     }
 
@@ -121,7 +123,7 @@ const resolveTarget = Effect.fn("gauntlet.submission.resolve_target")(
       )
 
       return yield* resolveWorkingTreeTarget(directory, request.base).pipe(
-        Effect.catchTag("TargetUnresolvable", hintRecipe(request.base)),
+        Effect.catchTag("TargetUnresolvable", hintRecipe(request.base, verb)),
       )
     }
 
@@ -131,13 +133,13 @@ const resolveTarget = Effect.fn("gauntlet.submission.resolve_target")(
   },
 )
 
-export const submit = Effect.fn("gauntlet.submission.submit")(function* (
-  request: SubmissionRequest,
+type SharedRequest = Omit<SubmissionRequest, "recipeName">
+
+const prepare = Effect.fn("Submission.prepare")(function* (
+  request: SharedRequest,
+  verb: Verb,
+  recipes: ReadonlyArray<Recipe>,
 ) {
-  // Recipe selection fails before any Run exists (issue #24): the named
-  // recipe, otherwise the configured Default Recipe — nothing else.
-  const selected = yield* resolveReviewRecipe(request.recipeName)
-  yield* progress(`using recipe ${selected.name}`)
   let defaultLensNames: ReadonlyArray<string> = []
 
   if (request.selectedLensNames === undefined) {
@@ -154,7 +156,7 @@ export const submit = Effect.fn("gauntlet.submission.submit")(function* (
     defaultLensNames = settings.value["default-lenses"]
   }
 
-  const target = yield* resolveTarget(request.target)
+  const target = yield* resolveTarget(request.target, verb)
 
   // Scope degradation is never silent (spec #16): each warning is narrated
   // as it is discovered, in addition to landing on the plan and report.
@@ -200,20 +202,49 @@ export const submit = Effect.fn("gauntlet.submission.submit")(function* (
       )
     : undefined
 
+  // A shipped Lens's wording for a Finder Seat is read here, for every Recipe,
+  // so a comparison refuses before any of its Runs is persisted.
+  const lensWordings = new Map<string, Option.Option<string>>()
+
+  for (const lens of Array.filter(lenses, (lens) => lens.shipped)) {
+    for (const recipe of recipes) {
+      const directory = finderWorkspacePolicy(finderSeat(recipe, lens.finderClass)).lensWording
+
+      if (directory === undefined || lensWordings.has(`${directory}/${lens.name}`)) continue
+      const wording = yield* loadLensWording(directory, lens.name)
+      lensWordings.set(`${directory}/${lens.name}`, wording)
+    }
+  }
+
+  const runsRoot = yield* resolveRunsRoot()
+
+  return { request, target, overlay, lenses, lensWordings, standardsBlock, runsRoot }
+})
+
+const persist = Effect.fn("Submission.persist")(function* (
+  { request, target, overlay, lenses, lensWordings, standardsBlock, runsRoot }: Effect.Success<ReturnType<typeof prepare>>,
+  selected: ValidRecipeEntry,
+) {
   // Each lens freezes its final recipe-resolved seat: the recipe maps the
   // lens's finder class to a seat.
   // optionalKey admits an absent key, never a present undefined one, so the
   // specific-by-omission convention holds in the persisted plan too.
   const frozenLenses = Array.map(lenses, (lens) => {
+    const seat = finderSeat(selected.recipe, lens.finderClass)
+    const directory = finderWorkspacePolicy(seat).lensWording
+
+    const wording = directory === undefined ? undefined : lensWordings.get(`${directory}/${lens.name}`)
+    const lensText = Option.getOrElse(wording ?? Option.none(), () => lens.promptText)
+
     const promptText =
       lens.name === STANDARDS_LENS_NAME && standardsBlock !== undefined
-        ? `${lens.promptText.trimEnd()}\n\n${standardsBlock}`
-        : lens.promptText
+        ? `${lensText.trimEnd()}\n\n${standardsBlock}`
+        : lensText
 
     const frozen = {
       name: lens.name,
       promptText,
-      seat: finderSeat(selected.recipe, lens.finderClass),
+      seat,
       candidateCap: candidateCapForLens(lens.name),
     }
 
@@ -222,10 +253,8 @@ export const submit = Effect.fn("gauntlet.submission.submit")(function* (
       : FrozenLens.make(frozen)
   })
 
-
   // The run directory exists only once every resolution has succeeded: a
   // refused submission leaves nothing behind.
-  const runsRoot = yield* resolveRunsRoot()
   const runId = yield* makeRunId()
   const paths = yield* createRunDirectory(runsRoot, runId)
 
@@ -251,7 +280,7 @@ export const submit = Effect.fn("gauntlet.submission.submit")(function* (
     ? ReviewPlan.make({ ...specified, relatedFiles: true })
     : specified
 
-  yield* progress("freezing review plan")
+  yield* progress(`freezing review plan for ${selected.name}`)
 
   if (overlay !== undefined) {
     yield* writeArtifactBytes(paths.workspaceOverlay, overlay)
@@ -260,4 +289,36 @@ export const submit = Effect.fn("gauntlet.submission.submit")(function* (
   yield* writeArtifactJson(paths.plan, ReviewPlan, plan)
 
   return { paths, plan } satisfies LoadedRun
+})
+
+export const submit = Effect.fn("gauntlet.submission.submit")(function* (
+  request: SubmissionRequest,
+) {
+  // Recipe selection fails before any Run exists (issue #24): the named
+  // recipe, otherwise the configured Default Recipe — nothing else.
+  const selected = yield* resolveReviewRecipe(request.recipeName)
+  yield* progress(`using recipe ${selected.name}`)
+
+  const shared = yield* prepare(request, "review", [selected.recipe])
+
+  return yield* persist(shared, selected)
+})
+
+export const submitComparison = Effect.fn("Submission.compare")(function* (
+  request: SharedRequest,
+  names: ReadonlyArray<string>,
+) {
+  if (names.length < 2 || names.includes("") || Array.dedupe(names).length !== names.length) {
+    return yield* SubmissionError.make({
+      reason: "--recipes needs at least two distinct recipe names, e.g. high,deepseek-high",
+    })
+  }
+
+  const catalog = yield* listRecipes()
+  const selected = yield* Effect.forEach(names, (name) => selectRecipeFrom(catalog, name))
+  yield* progress(`comparing ${Array.join(names, ", ")} — one digest after all reviews finish`)
+  const shared = yield* prepare(request, "compare", Array.map(selected, (entry) => entry.recipe))
+
+  return yield* Effect.forEach(selected, (entry) =>
+    persist(shared, entry).pipe(Effect.map((loaded) => ({ ...loaded, name: entry.name }))))
 })

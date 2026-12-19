@@ -69,8 +69,15 @@ Every Stage with tools inspects the same snapshot, which links the Caller's
 installed `node_modules` at the repository root and beside each `package.json`
 the reviewed version has (for a working-tree review, a new uncommitted one too,
 and not one it deletes), on demand. Finders and Judgment are read-only (`read`,
-`grep`, `glob` — batched via Code Mode `execute` on Claude seats and direct on
-OpenAI and other models); Verification runs Code Mode (`execute`) with
+`grep`, `glob`). Claude Seats and regular Go DeepSeek V4.1 Flash High and Low
+Finders batch these tools via Code Mode `execute`. Other read-only agents call
+them directly. The Go Flash Finders receive guidance in their shared prefix
+and reminders after 12 and 24 model steps if still inspecting. Reminders
+leave the tools, deadline, emit contract and corrective turns unchanged. For a
+shipped Lens whose own resolved Seat is one of these, Submission freezes its
+wording from `content/prompts/finder-deepseek-lenses/` when that directory has
+one. Project Lenses and every other Seat freeze the Lens's own text.
+Verification runs Code Mode (`execute`) with
 `tools.read`, `tools.grep`, `tools.glob`, and `tools.shell` (running in the
 snapshot working directory with Git repository-selection variables scrubbed, not
 sandboxed against writes or network). The read/search tools serve any path

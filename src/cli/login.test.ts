@@ -12,10 +12,10 @@ import * as TestClock from "effect/testing/TestClock"
 import * as TestConsole from "effect/testing/TestConsole"
 import { unusedGitHubLayer } from "../github/github.ts"
 import { makeScripted, scriptedLayer } from "../harness/scripted.ts"
-import { ConnectionState, HostError, hostLayer, PasteResult, SignInStatus } from "../host/host.ts"
+import { ConnectionState, HostError, hostLayer, PasteResult, type SignInAttempt, SignInStatus } from "../host/host.ts"
 import { runGauntlet } from "./main.ts"
 
-// `gauntlet login` against a fake ChatGPT integration: the Host's sign-in
+// `gauntlet login` against fake OAuth integrations: the Host's sign-in
 // attempt is scripted, and a fake terminal supplies what the person pastes.
 
 const REDIRECT = "http://localhost:1455/auth/callback?code=abc&state=xyz"
@@ -47,25 +47,21 @@ const fakeHost = (
         id === "claude-agent"
           ? Effect.succeed(ConnectionState.NeedsAuth({ message: "Claude Code is not logged in." }))
           : untouched,
-      chatGptSignIn: {
-        start: Effect.succeed({
-          attemptID: "con_1",
-          url: "https://auth.openai.com/oauth/authorize?fake",
-          instructions: "Sign in with ChatGPT in your browser",
-          paste: true,
+      startSignIn: (provider) => Effect.succeed<SignInAttempt>({
+        url: provider === "opencode" ? "https://opencode.ai/verify" : "https://auth.openai.com/oauth/authorize?fake",
+        instructions: provider === "opencode" ? "Enter code: TEST" : "Sign in with ChatGPT in your browser",
+        acceptsRedirect: provider === "chatgpt",
+        status: Effect.gen(function* () {
+          if (broken && (yield* Ref.get(failed))) {
+            return yield* HostError.make({ operation: "sign-in status", reason: "the Host stopped" })
+          }
+
+          const count = yield* Ref.updateAndGet(checks, (n) => n + 1)
+          const pasted = yield* Ref.get(integration.pasted)
+
+          return status(count, pasted)
         }),
-        status: () =>
-          Effect.gen(function* () {
-            if (broken && (yield* Ref.get(failed))) {
-              return yield* HostError.make({ operation: "sign-in status", reason: "the Host stopped" })
-            }
-
-            const count = yield* Ref.updateAndGet(checks, (n) => n + 1)
-            const pasted = yield* Ref.get(integration.pasted)
-
-            return status(count, pasted)
-          }),
-        paste: (_attemptID, url) =>
+        paste: (url) =>
           url === REDIRECT
             ? Ref.update(integration.pasted, (all) => [...all, url]).pipe(Effect.as(PasteResult.Accepted()))
             : url === FAILING_PASTE
@@ -73,8 +69,8 @@ const fakeHost = (
               Effect.andThen(HostError.make({ operation: "complete sign-in", reason: "token exchange failed" })),
             )
             : Effect.succeed(PasteResult.Rejected({ reason: "invalid redirect URL" })),
-        cancel: (attemptID) => Ref.update(integration.cancelled, (all) => [...all, attemptID]),
-      },
+        cancel: Ref.update(integration.cancelled, (all) => [...all, provider]),
+      }),
     })
   }))
 
@@ -97,8 +93,8 @@ const fakeTerminal = (lines: ReadonlyArray<string>) =>
     }),
   )
 
-const login = (host: ReturnType<typeof fakeHost>, lines: ReadonlyArray<string>) =>
-  runGauntlet(["login"]).pipe(
+const login = (host: ReturnType<typeof fakeHost>, lines: ReadonlyArray<string>, ...args: Array<string>) =>
+  runGauntlet(["login", ...args]).pipe(
     Effect.provide(fakeTerminal(lines)),
     Effect.provide([
       host,
@@ -119,6 +115,36 @@ const makeIntegration = Effect.gen(function* () {
 const text = (lines: ReadonlyArray<unknown>) => Array.join(Array.map(lines, String), "\n")
 
 describe("gauntlet login", () => {
+  it.effect("uses the OpenCode device code without prompting for a redirect", () =>
+    Effect.gen(function* () {
+      const integration = yield* makeIntegration
+      const host = fakeHost(integration, (checks) => checks === 1 ? SignInStatus.Pending() : SignInStatus.Complete())
+      const running = yield* Effect.forkChild(login(host, [REDIRECT], "opencode"))
+      yield* TestClock.adjust("1 second")
+      const exitCode = yield* Fiber.join(running)
+      expect(exitCode).toBe(0)
+      const stderr = yield* TestConsole.errorLines.pipe(Effect.map(text))
+      expect(stderr).toContain("Enter code: TEST")
+      expect(stderr).toContain("https://opencode.ai/verify")
+      expect(stderr).not.toContain("paste the URL")
+      const stdout = yield* TestConsole.logLines.pipe(Effect.map(text))
+      expect(stdout).toBe("signed in to OpenCode")
+      const cancelled = yield* Ref.get(integration.cancelled)
+      expect(cancelled).toEqual(["opencode"])
+    }))
+
+  it.effect("reports the OpenCode retry command when a device code expires", () =>
+    Effect.gen(function* () {
+      const integration = yield* makeIntegration
+      const host = fakeHost(integration, () => SignInStatus.Expired())
+      const exitCode = yield* login(host, [], "opencode")
+      expect(exitCode).toBe(1)
+      const stderr = yield* TestConsole.errorLines.pipe(Effect.map(text))
+      expect(stderr).toContain("run `gauntlet login opencode` again")
+      const cancelled = yield* Ref.get(integration.cancelled)
+      expect(cancelled).toEqual(["opencode"])
+    }))
+
   it.effect("signs in with a pasted redirect URL, asking again after a rejected one", () =>
     Effect.gen(function* () {
       const integration = yield* makeIntegration
@@ -143,7 +169,7 @@ describe("gauntlet login", () => {
       expect(stdout).toContain("signed in to ChatGPT")
       expect(stdout).toContain("Claude Seats need `claude`: Claude Code is not logged in.")
       const cancelled = yield* Ref.get(integration.cancelled)
-      expect(cancelled).toEqual(["con_1"])
+      expect(cancelled).toEqual(["chatgpt"])
     }))
 
   it.effect("asks again after a paste the Host fails on, while the Host still answers", () =>
@@ -200,6 +226,6 @@ describe("gauntlet login", () => {
       const errorLines = yield* TestConsole.errorLines
       expect(text(errorLines)).toContain("could not sign in — token exchange failed")
       const cancelled = yield* Ref.get(integration.cancelled)
-      expect(cancelled).toEqual(["con_1"])
+      expect(cancelled).toEqual(["chatgpt"])
     }))
 })

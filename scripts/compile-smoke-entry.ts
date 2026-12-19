@@ -5,14 +5,13 @@
 // then emits.
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime"
 import * as NodeServices from "@effect/platform-node/NodeServices"
-import { LLMClient, LLMEvent } from "@opencode/ai/effect"
-import { TestLLM } from "@opencode/ai/testing"
-import { llmClient } from "@opencode/core/effect/app-node-platform"
+import { StreamEvent } from "@opencode/ai/effect"
+import { TestAI, TestLLM } from "@opencode/ai/testing"
+import { aiClient } from "@opencode/core/effect/app-node-platform"
 import { Integration } from "@opencode/sdk/effect"
 import * as Console from "effect/Console"
 import * as Effect from "effect/Effect"
 import * as FileSystem from "effect/FileSystem"
-import * as Layer from "effect/Layer"
 import * as Path from "effect/Path"
 import * as Schema from "effect/Schema"
 import { TurnEnd, VERIFICATION_TOOLS } from "../src/harness/harness-session.ts"
@@ -48,11 +47,11 @@ const program = Effect.gen(function* () {
     catch: (cause) => SmokeFailed.make({ reason: `the Host chunk did not load: ${String(cause)}` }),
   })
 
-  const llm = yield* TestLLM.Test.pipe(Effect.provide(TestLLM.testLayer()))
+  const llm = yield* TestLLM.Test.pipe(Effect.provide(TestLLM.layer()))
   const paths = yield* hostPaths()
 
   const host = yield* module.bootHost(paths, ModelCatalog.File({ path: catalog }), [
-    llmClient.replace(Layer.succeed(LLMClient.Service, llm)),
+    aiClient.replace(TestAI.layer(llm)),
   ])
 
   yield* host.client.integration.connect.key({
@@ -63,8 +62,8 @@ const program = Effect.gen(function* () {
 
   yield* llm.push(
     TestLLM.complete(
-      { reason: { normalized: "tool-calls" }, usage },
-      LLMEvent.toolCall({
+      { reason: "tool-calls", usage },
+      StreamEvent.toolCall({
         id: "exec-1",
         name: "execute",
         input: {
@@ -78,8 +77,8 @@ const program = Effect.gen(function* () {
       }),
     ),
     TestLLM.complete(
-      { reason: { normalized: "tool-calls" }, usage },
-      LLMEvent.toolCall({ id: "emit-1", name: "emit_findings", input: FINDINGS }),
+      { reason: "tool-calls", usage },
+      StreamEvent.toolCall({ id: "emit-1", name: "emit_findings", input: FINDINGS }),
     ),
   )
 

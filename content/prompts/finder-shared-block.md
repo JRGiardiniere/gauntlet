@@ -1,8 +1,7 @@
 # Code review — candidate finding pass
 
-You are reviewing one change. The diff is below (lockfiles by their headers
-only), with 50 lines of context per hunk. It is already in your context: do NOT run `git diff`,
-`git show`, or `git log` to fetch what is already here.
+You are reviewing one change. The diff below shows the changed hunks
+(headers only for lockfiles). Unchanged lines between hunks may be omitted.
 
 Repo root: {{REPO_ROOT}}
 
@@ -13,9 +12,8 @@ Changed files:
 
 ## How to work
 
-The diff above covers the changed files. It does not cover the files this change
-does NOT touch — unchanged callers, neighbouring modules, shared helpers,
-convention docs. Reading those is real work that cannot be pre-supplied, so:
+Use the diff and any supplied source files first. Read missing context as
+needed, including enclosing functions, unchanged callers and shared helpers.
 
 {{WORKSPACE_TOOLS}}
 - Do not re-derive anything already given above. The diff, the file list, and

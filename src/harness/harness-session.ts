@@ -69,16 +69,18 @@ export interface WorkspacePolicy {
   readonly workspacePrompt: string
 }
 
-// Claude seats tend toward sequential tool calls, so they batch read-only
-// inspection through Code Mode `execute`; OpenAI and other models stay on
-// native `read`/`grep`/`glob` for Finders and Judgment. Verification always
-// uses Code Mode with `shell` for empirical checks.
+export const CODEMODE_READ_ONLY: WorkspacePolicy = {
+  tools: READ_ONLY_CODEMODE_TOOLS,
+  workspacePrompt: "workspace-codemode-readonly.md",
+}
+
+// The baseline for Finders and Judgment. Finders also specialize for Go Flash.
 export const usesCodeModeForReadOnly = (seat: Seat): boolean =>
   seat.startsWith("claude-code/") || seat.startsWith("claude-agent/")
 
 export const readOnlyWorkspacePolicy = (seat: Seat): WorkspacePolicy =>
   usesCodeModeForReadOnly(seat)
-    ? { tools: READ_ONLY_CODEMODE_TOOLS, workspacePrompt: "workspace-codemode-readonly.md" }
+    ? CODEMODE_READ_ONLY
     : { tools: READ_ONLY_TOOLS, workspacePrompt: "workspace.md" }
 
 export const VERIFICATION_WORKSPACE_POLICY: WorkspacePolicy = {
@@ -112,6 +114,8 @@ export interface AgentSpec {
   readonly systemPrompt: string
   readonly tools: ReadonlyArray<InspectionTool>
   readonly emit: EmitToolSpec
+  // Optional guidance after the given number of model steps in this session.
+  readonly stepReminders?: Readonly<Partial<Record<number, string>>> | undefined
   // Finders in one partition share it, so the Host sends them one provider
   // cache key.
   readonly cacheGroup?: string

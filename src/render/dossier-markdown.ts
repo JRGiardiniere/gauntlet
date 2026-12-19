@@ -46,7 +46,7 @@ const explanation = (
   detail ??
     (Candidate.guards.BugClaim(candidate) ? candidate.failureScenario : undefined)
 
-const findingLine = (entry: DossierEntryView): string => {
+export const findingText = (entry: DossierEntryView): string => {
   const priorityLabel = entry.reviewPriority === undefined
     ? ""
     : `**[${entry.reviewPriority}]** `
@@ -60,13 +60,13 @@ const findingLine = (entry: DossierEntryView): string => {
     ? ""
     : `\n  - suggested tests: ${pipe(entry.testSuggestion.tests, Array.map(oneLine), Array.join(", "))} — ${oneLine(entry.testSuggestion.reason)}`
 
-  return `- ${priorityLabel}\`[${entry.tag}]\` ${location(entry.candidate)} — ${oneLine(entry.candidate.summary)} _(${attribution(entry.lenses)})_${detailLine}${suggestionLine}`
+  return `${priorityLabel}\`[${entry.tag}]\` ${location(entry.candidate)} — ${oneLine(entry.candidate.summary)} _(${attribution(entry.lenses)})_${detailLine}${suggestionLine}`
 }
 
 const renderEntries = (
   entries: ReadonlyArray<DossierEntryView>,
   empty: string,
-): string => entries.length === 0 ? empty : pipe(entries, Array.map(findingLine), Array.join("\n"))
+): string => entries.length === 0 ? empty : pipe(entries, Array.map((entry) => `- ${findingText(entry)}`), Array.join("\n"))
 
 const describeRecipe =(plan: ReviewPlan): string => {
   const seatList = pipe(

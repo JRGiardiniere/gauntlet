@@ -2,8 +2,8 @@
 
 Supersedes ADR-0009. Spec: #195 and its amendments; built in #196–#201.
 
-Gauntlet v2 is one CLI that embeds OpenCode as its only Host. Claude and
-OpenAI Seats run through the same agent loop, tools, permission fence and
+Gauntlet v2 is one CLI that embeds OpenCode as its only Host. Claude,
+OpenCode Go and OpenAI Seats run through the same agent loop, tools, permission fence and
 usage accounting, so a Recipe can mix them across Stages. The Claude Code Mod,
 Pi, `claude -p` and `just-bash` are deleted.
 
@@ -27,8 +27,9 @@ Pi, `claude -p` and `just-bash` are deleted.
   path live under `~/.gauntlet/opencode`; project, global and Claude-compat
   config and instructions are off, and a reviewed repository's agent
   configuration never loads.
-- **Logins.** `gauntlet login` signs in with ChatGPT into that store; an API
-  key comes from `OPENAI_API_KEY`. Claude Seats use the installed `claude`
+- **Logins.** `gauntlet login` signs in with ChatGPT into that store.
+  `gauntlet login opencode` signs in to OpenCode for Go in the same store.
+  An OpenAI API key comes from `OPENAI_API_KEY`. Claude Seats use the installed `claude`
   login (`OPENCODE_CLAUDE_PATH` overrides where `claude` is found). Gauntlet
   never reads or copies another tool's login.
 - **One Gauntlet plugin** holds the host-side policy: per-Run agents, the emit

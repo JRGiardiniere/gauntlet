@@ -1,6 +1,10 @@
 node_modules/
 .DS_Store
 
+# Effect skills installed by Convoy
+/.agents/skills/effect/
+/.claude/skills/effect/
+
 # Compiled-binary build outputs
 dist/
 bundle-entry.generated.mjs

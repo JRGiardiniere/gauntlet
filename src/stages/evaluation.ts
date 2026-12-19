@@ -1,6 +1,6 @@
 import * as Effect from "effect/Effect"
 import { invoke, type InvokeInput } from "../harness/invoke.ts"
-import { REVIEW_INVOCATION_DEADLINE_MILLIS } from "../run/invocation-policy.ts"
+import { reviewInvocationDeadlineMillis } from "../run/invocation-policy.ts"
 import {
   cacheShare,
   invocationTrail,
@@ -30,7 +30,7 @@ export const invokeStageAgent = Effect.fn("StageAgent.invoke")(function* <O>(
   const outcome = yield* invoke({
     ...invocation,
     systemPrompt: EVALUATION_SYSTEM_PROMPT,
-    deadlineMillis: REVIEW_INVOCATION_DEADLINE_MILLIS,
+    deadlineMillis: reviewInvocationDeadlineMillis(invocation.seat),
   })
 
   yield* runProgress(

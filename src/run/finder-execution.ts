@@ -15,6 +15,7 @@ import {
 import {
   assembleFinderAssignment,
   assembleFinderContext,
+  finderWorkspacePolicy,
   loadFinderPromptTemplates,
   loadRelatedFilesTemplate,
   RELATIVE_REPO_ROOT,
@@ -25,11 +26,11 @@ import {
   type AgentOutcome as AgentOutcomeType,
 } from "../domain/agent-outcome.ts"
 import type { ReviewPlan } from "../domain/review-plan.ts"
-import {
-  type HarnessSessionFactory,
-  type InspectionTool,
-  type InvocationFailure,
-  readOnlyWorkspacePolicy,
+import type {
+  AgentSpec,
+  HarnessSessionFactory,
+  InspectionTool,
+  InvocationFailure,
 } from "../harness/harness-session.ts"
 import {
   invoke,
@@ -41,7 +42,7 @@ import {
   type FindingsOutput,
 } from "../harness/output-contract.ts"
 import { writeArtifactJson } from "./artifact.ts"
-import { FINDER_FOLLOWER_WAIT_MILLIS, REVIEW_INVOCATION_DEADLINE_MILLIS } from "./invocation-policy.ts"
+import { FINDER_FOLLOWER_WAIT_MILLIS, reviewInvocationDeadlineMillis } from "./invocation-policy.ts"
 import {
   finderInvocationsInPlan,
   finderPartitionsInPlan,
@@ -74,6 +75,7 @@ interface Partition {
   readonly systemPrompt: string
   readonly sharedContext: string
   readonly tools: ReadonlyArray<InspectionTool>
+  readonly stepReminders: AgentSpec["stepReminders"]
 }
 
 // The provider cache key comes from the prefix itself, not the Run, so a
@@ -157,7 +159,8 @@ export const executeFinders = Effect.fn(
     cacheGroup: partition.cacheGroup,
     contract: EmitFindings,
     tools: partition.tools,
-    deadlineMillis: REVIEW_INVOCATION_DEADLINE_MILLIS,
+    stepReminders: partition.stepReminders,
+    deadlineMillis: reviewInvocationDeadlineMillis(invocation.seat),
   })
 
   const finishFinder = Effect.fn(
@@ -195,8 +198,8 @@ export const executeFinders = Effect.fn(
     (group, groupIndex) =>
       Effect.gen(function* () {
         const starter = Array.headNonEmpty(group)
-        const policy = readOnlyWorkspacePolicy(starter.seat)
-        const promptTemplates = yield* loadFinderPromptTemplates(policy.workspacePrompt)
+        const policy = finderWorkspacePolicy(starter.seat)
+        const promptTemplates = yield* loadFinderPromptTemplates(policy.workspacePrompt, policy.guidance)
 
         // The Host's tools resolve relative paths in the snapshot, so the
         // prefix names no per-Run path.
@@ -220,6 +223,7 @@ export const executeFinders = Effect.fn(
           systemPrompt: promptTemplates.systemPrompt,
           sharedContext,
           tools: policy.tools,
+          stepReminders: policy.stepReminders,
         }
 
         if (group.length === 1) {

@@ -46,13 +46,7 @@ export const liveHostLayer = (catalog: ModelCatalog = ModelCatalog.Fetch()) =>
         openSession: (spec) => Effect.flatMap(booted, (host) => host.openSession(spec)),
         listModels: Effect.flatMap(booted, (host) => host.listModels),
         connection: (integration) => Effect.flatMap(booted, (host) => host.connection(integration)),
-        chatGptSignIn: {
-          start: Effect.flatMap(booted, (host) => host.chatGptSignIn.start),
-          status: (attemptID) => Effect.flatMap(booted, (host) => host.chatGptSignIn.status(attemptID)),
-          paste: (attemptID, url) => Effect.flatMap(booted, (host) => host.chatGptSignIn.paste(attemptID, url)),
-          cancel: (attemptID) =>
-            Effect.flatMap(booted, (host) => host.chatGptSignIn.cancel(attemptID)).pipe(Effect.ignore),
-        },
+        startSignIn: (provider) => Effect.flatMap(booted, (host) => host.startSignIn(provider)),
       })
     }),
   )

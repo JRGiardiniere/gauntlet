@@ -77,6 +77,12 @@ fingerprint, if ever wanted, is computed at render time. Git history
 complements this for shipped lenses but cannot record what text an actual
 run used — the frozen text travels with the run.
 
+For regular Go DeepSeek V4.1 Flash High and Low, a shipped Lens can have a
+second Markdown body under `content/prompts/finder-deepseek-lenses/`.
+Submission selects it by the resolved Finder Seat and freezes it in that
+Run's plan. The catalog file still owns the Lens name and class. Project
+Lenses always use their own text.
+
 ## Consequences
 
 - Adding an ordinary lens = adding one markdown file, which makes it available

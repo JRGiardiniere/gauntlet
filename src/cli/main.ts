@@ -5,6 +5,7 @@ import * as Command from "effect/cli/Command"
 import { configCommand } from "./config.ts"
 import { loginCommand } from "./login.ts"
 import {
+  compareCommand,
   deliverCommand,
   progress,
   renderReviewFailures,
@@ -17,6 +18,7 @@ import { gauntletVersion } from "./version.ts"
 const gauntlet = Command.make("gauntlet").pipe(
   Command.withSubcommands([
     reviewCommand,
+    compareCommand,
     deliverCommand,
     configCommand,
     loginCommand,
@@ -46,7 +48,7 @@ const reportUpdateNotice = Effect.fn("gauntlet.cli.report_update_notice")(
   },
 )
 
-// The review and deliver verbs and their failure rendering live in
+// The review, compare and deliver verbs and their failure rendering live in
 // review.ts; the config, login and upgrade verbs add only their own failures.
 const runCli = (argv: ReadonlyArray<string>) =>
   Command.runWith(gauntlet, { version: gauntletVersion })(argv).pipe(
