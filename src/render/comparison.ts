@@ -116,7 +116,7 @@ export const renderComparison = (runs: Comparison) => {
       notes.push(boundedLine(`${name} — warning — ${warning}`))
     }
 
-    for (const note of reviewNotes(plan, dossier, accounting)) notes.push(`${name} — ${note}`)
+    for (const note of reviewNotes(dossier, accounting)) notes.push(`${name} — ${note}`)
 
     for (const entry of [...view.findings, ...view.unresolved]) entries.push({ name, entry })
 

@@ -93,7 +93,6 @@ const tokenLines = (accounting: RunAccounting): ReadonlyArray<string> => [
 ]
 
 export const reviewNotes = (
-  plan: ReviewPlan,
   dossier: Dossier,
   accounting: RunAccounting,
 ): ReadonlyArray<string> => {
@@ -157,7 +156,7 @@ export const renderDigest = (
 
   return Array.join([
     tally,
-    ...reviewNotes(plan, dossier, accounting),
+    ...reviewNotes(dossier, accounting),
     ...skippedLenses(plan),
     ...Array.flatMap(priorityGroups(view), (group) => ["", ...group]),
     "",
