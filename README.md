@@ -77,7 +77,9 @@ Signing in leaves the Default Recipe unchanged.
 On regular Go Flash High and Low, Finders group independent lookups in
 read-only Code Mode. After 12 and 24 model steps, a reminder asks the Finder
 to finish its assigned checks and report supported findings. It can keep
-inspecting code if needed. The Fast variant (`high+fast`) runs on a separate
+inspecting code if needed. Seven shipped Lenses ask these Finders to focus
+on relevant checks. Project Lenses keep their own text. The Fast variant
+(`high+fast`) runs on a separate
 model ID and uses more Go allowance. Gauntlet never switches to it automatically.
 
 **Claude Seats** (`claude-low`, `claude-medium`, `claude-high`) need Claude
@@ -110,7 +112,8 @@ gauntlet compare 42 --recipes medium,high,deepseek-high
 Each recipe runs a full review in parallel, with its own worktree, log and
 dossier. Git adds and removes the worktrees one at a time within the
 comparison. Gauntlet resolves the target once and shares the frozen diff,
-working-tree patch, lenses and specification across runs. You can resume
+working-tree patch, Lens selection and specification across runs. Each
+plan records the exact instructions for its Finder Seats. You can resume
 editing once the run IDs appear. Keep installed dependencies in place while
 the reviews run, since the worktrees link to the same `node_modules`.
 

@@ -31,6 +31,7 @@ import {
 } from "../test-support/review.fixture.ts"
 import {
   submit,
+  submitComparison,
   SubmissionError,
   SubmissionTargetRequest,
   type SubmissionRequest,
@@ -65,6 +66,48 @@ const submitWith = (
       scriptedLayer(makeScripted({ sessions: [] })),
     ]),
   )
+
+const compareWith = (
+  fixture: Fixture,
+  request: Omit<SubmissionRequest, "recipeName">,
+  names: ReadonlyArray<string>,
+) =>
+  submitComparison(request, names).pipe(
+    Effect.provideService(InvocationDirectory, fixture.repo),
+    Effect.provideService(ContentDirectory, fixture.content),
+    Effect.provide([
+      NodeServices.layer,
+      ConfigProvider.layer(ConfigProvider.fromUnknown({ HOME: fixture.home })),
+      unusedGitHubLayer,
+      scriptedLayer(makeScripted({ sessions: [] })),
+    ]),
+  )
+
+// Shipped fixture Lenses, a Go Flash wording for two of them, and a
+// project-local Lens whose name also has a wording file.
+const writeFlashWordings = (fixture: Fixture) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem
+    const path = yield* Path.Path
+    const wordings = path.join(fixture.content, "prompts", "finder-deepseek-lenses")
+    const projectLenses = path.join(fixture.repo, ".gauntlet", "lenses")
+    yield* fs.makeDirectory(wordings, { recursive: true })
+    yield* fs.makeDirectory(projectLenses, { recursive: true })
+    yield* fs.writeFileString(
+      path.join(fixture.content, "lenses", "fixture-interpretive.md"),
+      "---\nfinder-class: interpretive\n---\nfixture interpretive tail\n",
+    )
+    yield* fs.writeFileString(path.join(fixture.content, "lenses", "fixture-plain.md"), "fixture plain tail\n")
+    yield* fs.writeFileString(path.join(projectLenses, "fixture-local.md"), "fixture local tail\n")
+    yield* fs.writeFileString(path.join(wordings, "fixture-review.md"), "flash review tail\n")
+    yield* fs.writeFileString(path.join(wordings, "fixture-interpretive.md"), "flash interpretive tail\n")
+    yield* fs.writeFileString(path.join(wordings, "fixture-local.md"), "never frozen\n")
+  })
+
+const FLASH_LENSES = ["fixture-review", "fixture-interpretive", "fixture-plain", "fixture-local"]
+
+const textByLens = (plan: ReviewPlan) =>
+  Record.fromEntries(Array.map(plan.lenses, (lens) => [lens.name, lens.promptText]))
 
 const persistedPlan = (fixture: Fixture, runId: string) =>
   Effect.gen(function* () {
@@ -374,6 +417,107 @@ describe("submission", () => {
       expect(seatByLens.get("fixture-interpretive")).toBe(
         "fixture/interpretive-model:high",
       )
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)))
+
+  it.effect("freezes Go Flash wording only for shipped Lenses whose own Seat is Go Flash", () =>
+    Effect.gen(function* () {
+      const fixture = yield* makeDirtyRepo
+      yield* writeFlashWordings(fixture)
+      yield* writeRecipe(fixture, "fixture-mixed", {
+        default: FIXTURE_SEAT,
+        finders: "opencode-go/deepseek-v4.1-flash:low",
+        "interpretive-finders": "fixture/interpretive-model:high",
+      })
+
+      const loaded = yield* submitWith(fixture, {
+        ...exactLenses(SubmissionTargetRequest.WorkingTree({ base: undefined }), FLASH_LENSES),
+        recipeName: Option.some("fixture-mixed"),
+      })
+
+      expect(textByLens(loaded.plan)).toEqual({
+        "fixture-review": "flash review tail",
+        "fixture-interpretive": "fixture interpretive tail",
+        "fixture-plain": "fixture plain tail\n",
+        "fixture-local": "fixture local tail\n",
+      })
+
+      const { plan } = yield* persistedPlan(fixture, loaded.plan.runId)
+      expect(plan.lenses).toEqual(loaded.plan.lenses)
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)))
+
+  it.effect("freezes each compared Recipe's wording by its own resolved Seats", () =>
+    Effect.gen(function* () {
+      const fixture = yield* makeDirtyRepo
+      yield* writeFlashWordings(fixture)
+      yield* writeRecipe(fixture, "fixture-flash", { default: "opencode-go/deepseek-v4.1-flash:high" })
+      yield* writeRecipe(fixture, "fixture-fast", { default: "opencode-go/deepseek-v4.1-flash:high+fast" })
+
+      const loaded = yield* compareWith(
+        fixture,
+        exactLenses(SubmissionTargetRequest.WorkingTree({ base: undefined }), FLASH_LENSES),
+        ["fixture-recipe", "fixture-flash", "fixture-fast"],
+      )
+
+      const unchanged = {
+        "fixture-review": "fixture lens tail",
+        "fixture-interpretive": "fixture interpretive tail",
+        "fixture-plain": "fixture plain tail\n",
+        "fixture-local": "fixture local tail\n",
+      }
+
+      expect(Array.map(loaded, ({ name, plan }) => [name, textByLens(plan)])).toEqual([
+        ["fixture-recipe", unchanged],
+        ["fixture-flash", {
+          ...unchanged,
+          "fixture-review": "flash review tail",
+          "fixture-interpretive": "flash interpretive tail",
+        }],
+        ["fixture-fast", unchanged],
+      ])
+      expect(loaded[0]?.plan.target).toEqual(loaded[1]?.plan.target)
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)))
+
+  it.effect("refuses a blank Go Flash wording before persisting any compared Run", () =>
+    Effect.gen(function* () {
+      const fixture = yield* makeDirtyRepo
+      const fs = yield* FileSystem.FileSystem
+      const path = yield* Path.Path
+      yield* writeFlashWordings(fixture)
+      const file = path.join(fixture.content, "prompts", "finder-deepseek-lenses", "fixture-review.md")
+      yield* fs.writeFileString(file, " \n\t")
+      yield* writeRecipe(fixture, "fixture-flash", { default: "opencode-go/deepseek-v4.1-flash:high" })
+
+      const refusal = yield* Effect.flip(compareWith(
+        fixture,
+        exactLenses(SubmissionTargetRequest.WorkingTree({ base: undefined })),
+        ["fixture-recipe", "fixture-flash"],
+      ))
+
+      expect(refusal._tag).toBe("ContentLoadError")
+      expect(refusal).toMatchObject({ path: file, reason: "lens wording is empty" })
+      const runsRootExists = yield* fs.exists(fixture.runsRoot)
+      expect(runsRootExists).toBe(false)
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)))
+
+  it.effect("refuses an unreadable Go Flash wording before persisting any compared Run", () =>
+    Effect.gen(function* () {
+      const fixture = yield* makeDirtyRepo
+      const fs = yield* FileSystem.FileSystem
+      const path = yield* Path.Path
+      yield* fs.makeDirectory(path.join(fixture.content, "prompts", "finder-deepseek-lenses", "fixture-review.md"), {
+        recursive: true,
+      })
+      yield* writeRecipe(fixture, "fixture-flash", { default: "opencode-go/deepseek-v4.1-flash:low" })
+
+      const refusal = yield* Effect.flip(compareWith(
+        fixture,
+        exactLenses(SubmissionTargetRequest.WorkingTree({ base: undefined })),
+        ["fixture-recipe", "fixture-flash"],
+      ))
+
+      expect(refusal._tag).toBe("ContentLoadError")
+      const runsRootExists = yield* fs.exists(fixture.runsRoot)
+      expect(runsRootExists).toBe(false)
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)))
 
   it.effect("freezes the caller addendum into plan.json", () =>

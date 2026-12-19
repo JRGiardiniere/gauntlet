@@ -7,10 +7,11 @@ import * as Schema from "effect/Schema"
 import { CatalogEntry, listRecipes, resolveReviewRecipe, selectRecipeFrom, type ValidRecipeEntry } from "../config/recipe-catalog.ts"
 import { loadSettings, resolveRunsRoot } from "../config/settings.ts"
 import { loadGoverningStandardsBlock } from "../config/standards-manifest.ts"
+import { finderWorkspacePolicy, loadLensWording } from "../content/finder-prompt.ts"
 import { loadFinderLenses } from "../content/lens.ts"
 import { STANDARDS_LENS_NAME } from "../domain/finder-selection.ts"
 import { resolveLensNames } from "../domain/lens-selection.ts"
-import { finderSeat, stageSeat } from "../domain/recipe.ts"
+import { finderSeat, type Recipe, stageSeat } from "../domain/recipe.ts"
 import {
   candidateCapForLens,
   FrozenLens,
@@ -134,7 +135,11 @@ const resolveTarget = Effect.fn("gauntlet.submission.resolve_target")(
 
 type SharedRequest = Omit<SubmissionRequest, "recipeName">
 
-const prepare = Effect.fn("Submission.prepare")(function* (request: SharedRequest, verb: Verb) {
+const prepare = Effect.fn("Submission.prepare")(function* (
+  request: SharedRequest,
+  verb: Verb,
+  recipes: ReadonlyArray<Recipe>,
+) {
   let defaultLensNames: ReadonlyArray<string> = []
 
   if (request.selectedLensNames === undefined) {
@@ -197,13 +202,27 @@ const prepare = Effect.fn("Submission.prepare")(function* (request: SharedReques
       )
     : undefined
 
+  // A shipped Lens's wording for a Finder Seat is read here, for every Recipe,
+  // so a comparison refuses before any of its Runs is persisted.
+  const lensWordings = new Map<string, Option.Option<string>>()
+
+  for (const lens of Array.filter(lenses, (lens) => lens.shipped)) {
+    for (const recipe of recipes) {
+      const directory = finderWorkspacePolicy(finderSeat(recipe, lens.finderClass)).lensWording
+
+      if (directory === undefined || lensWordings.has(`${directory}/${lens.name}`)) continue
+      const wording = yield* loadLensWording(directory, lens.name)
+      lensWordings.set(`${directory}/${lens.name}`, wording)
+    }
+  }
+
   const runsRoot = yield* resolveRunsRoot()
 
-  return { request, target, overlay, lenses, standardsBlock, runsRoot }
+  return { request, target, overlay, lenses, lensWordings, standardsBlock, runsRoot }
 })
 
 const persist = Effect.fn("Submission.persist")(function* (
-  { request, target, overlay, lenses, standardsBlock, runsRoot }: Effect.Success<ReturnType<typeof prepare>>,
+  { request, target, overlay, lenses, lensWordings, standardsBlock, runsRoot }: Effect.Success<ReturnType<typeof prepare>>,
   selected: ValidRecipeEntry,
 ) {
   // Each lens freezes its final recipe-resolved seat: the recipe maps the
@@ -211,15 +230,21 @@ const persist = Effect.fn("Submission.persist")(function* (
   // optionalKey admits an absent key, never a present undefined one, so the
   // specific-by-omission convention holds in the persisted plan too.
   const frozenLenses = Array.map(lenses, (lens) => {
+    const seat = finderSeat(selected.recipe, lens.finderClass)
+    const directory = finderWorkspacePolicy(seat).lensWording
+
+    const wording = directory === undefined ? undefined : lensWordings.get(`${directory}/${lens.name}`)
+    const lensText = Option.getOrElse(wording ?? Option.none(), () => lens.promptText)
+
     const promptText =
       lens.name === STANDARDS_LENS_NAME && standardsBlock !== undefined
-        ? `${lens.promptText.trimEnd()}\n\n${standardsBlock}`
-        : lens.promptText
+        ? `${lensText.trimEnd()}\n\n${standardsBlock}`
+        : lensText
 
     const frozen = {
       name: lens.name,
       promptText,
-      seat: finderSeat(selected.recipe, lens.finderClass),
+      seat,
       candidateCap: candidateCapForLens(lens.name),
     }
 
@@ -274,7 +299,7 @@ export const submit = Effect.fn("gauntlet.submission.submit")(function* (
   const selected = yield* resolveReviewRecipe(request.recipeName)
   yield* progress(`using recipe ${selected.name}`)
 
-  const shared = yield* prepare(request, "review")
+  const shared = yield* prepare(request, "review", [selected.recipe])
 
   return yield* persist(shared, selected)
 })
@@ -292,7 +317,7 @@ export const submitComparison = Effect.fn("Submission.compare")(function* (
   const catalog = yield* listRecipes()
   const selected = yield* Effect.forEach(names, (name) => selectRecipeFrom(catalog, name))
   yield* progress(`comparing ${Array.join(names, ", ")} — one digest after all reviews finish`)
-  const shared = yield* prepare(request, "compare")
+  const shared = yield* prepare(request, "compare", Array.map(selected, (entry) => entry.recipe))
 
   return yield* Effect.forEach(selected, (entry) =>
     persist(shared, entry).pipe(Effect.map((loaded) => ({ ...loaded, name: entry.name }))))

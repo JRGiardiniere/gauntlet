@@ -18,6 +18,9 @@ and lens files, no plumbing. The companion specifications live in
   Project-local lenses in `.gauntlet/lenses/` use the identical format.
 - `prompts/` — the finder system prompt, the templates for the shared finder
   block and its related-files section, and each Host's workspace prompt.
+  `finder-deepseek-lenses/` holds softer wordings of some shipped Lenses
+  (body only, same filename) that Submission freezes for regular Go DeepSeek
+  V4.1 Flash High and Low Finders.
   `{{PLACEHOLDER}}` slots are filled at prompt-assembly time. Template files
   are pure prompt text — usage notes live here and in the specs, never inline.
   The Pool, Verification and Judgment templates live with their Stage modules

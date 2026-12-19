@@ -2,10 +2,13 @@ import * as Array from "effect/Array"
 import * as Effect from "effect/Effect"
 import * as FileSystem from "effect/FileSystem"
 import { pipe } from "effect/Function"
+import * as Option from "effect/Option"
 import * as Path from "effect/Path"
+import * as Predicate from "effect/Predicate"
 import {
   DEFAULT_CANDIDATE_CAP,
   type FrozenLens,
+  type LensName,
 } from "../domain/review-plan.ts"
 import type { ReviewSpecification } from "../domain/review-specification.ts"
 import type { ReviewTarget } from "../domain/review-target.ts"
@@ -58,10 +61,17 @@ const flashReminders = {
     `Then call ${EmitFindings.toolName} exactly once. Do not expand the scope or search for more issues just to fill the list.`,
 }
 
+// `lensWording` names a prompts/ directory of softer wordings for some shipped
+// Lenses, which Submission freezes in place of the Lens text.
 export const finderWorkspacePolicy = (seat: Seat) =>
   seat === "opencode-go/deepseek-v4.1-flash:high" || seat === "opencode-go/deepseek-v4.1-flash:low"
-    ? { ...CODEMODE_READ_ONLY, guidance: "finder-deepseek.md", stepReminders: flashReminders }
-    : { ...readOnlyWorkspacePolicy(seat), guidance: undefined, stepReminders: undefined }
+    ? {
+        ...CODEMODE_READ_ONLY,
+        guidance: "finder-deepseek.md",
+        stepReminders: flashReminders,
+        lensWording: "finder-deepseek-lenses",
+      }
+    : { ...readOnlyWorkspacePolicy(seat), guidance: undefined, stepReminders: undefined, lensWording: undefined }
 
 export const finderToolsFor = (seat: Seat) => finderWorkspacePolicy(seat).tools
 
@@ -112,6 +122,31 @@ const promptReader = Effect.fn("FinderPrompt.promptReader")(
           })),
       )
     }
+  },
+)
+
+// A shipped Lens's text in a policy's `lensWording` directory, or none when
+// that Lens keeps its own text.
+export const loadLensWording = Effect.fn("FinderPrompt.loadLensWording")(
+  function* (directory: string, lens: LensName) {
+    const fs = yield* FileSystem.FileSystem
+    const path = yield* Path.Path
+    const root = yield* ContentDirectory
+    const wordingPath = path.join(root, "prompts", directory, `${lens}.md`)
+
+    return yield* fs.readFileString(wordingPath).pipe(
+      Effect.flatMap((text) => {
+        const wording = text.trim()
+
+        return wording === ""
+          ? Effect.fail(ContentLoadError.make({ path: wordingPath, reason: "lens wording is empty" }))
+          : Effect.succeedSome(wording)
+      }),
+      Effect.catchTag("PlatformError", (failure) =>
+        Predicate.isTagged("NotFound")(failure.reason)
+          ? Effect.succeed(Option.none<string>())
+          : Effect.fail(ContentLoadError.make({ path: wordingPath, reason: "could not read lens wording", cause: failure }))),
+    )
   },
 )
 

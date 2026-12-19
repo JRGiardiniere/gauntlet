@@ -73,7 +73,10 @@ and not one it deletes), on demand. Finders and Judgment are read-only (`read`,
 Finders batch these tools via Code Mode `execute`. Other read-only agents call
 them directly. The Go Flash Finders receive guidance in their shared prefix
 and reminders after 12 and 24 model steps if still inspecting. Reminders
-leave the tools, deadline, emit contract and corrective turns unchanged.
+leave the tools, deadline, emit contract and corrective turns unchanged. For a
+shipped Lens whose own resolved Seat is one of these, Submission freezes its
+wording from `content/prompts/finder-deepseek-lenses/` when that directory has
+one. Project Lenses and every other Seat freeze the Lens's own text.
 Verification runs Code Mode (`execute`) with
 `tools.read`, `tools.grep`, `tools.glob`, and `tools.shell` (running in the
 snapshot working directory with Git repository-selection variables scrubbed, not
