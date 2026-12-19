@@ -7,7 +7,7 @@ import { pipe } from "effect/Function"
 import * as Option from "effect/Option"
 import * as Predicate from "effect/Predicate"
 import * as Command from "effect/cli/Command"
-import type { ReviewRequest } from "../run/run.ts"
+import type { CompareRequest, ReviewRequest } from "../run/run.ts"
 import { SubmissionTargetRequest } from "../run/submission.ts"
 import { InvocationDirectory } from "../target/invocation-directory.ts"
 import { type Destination, reviewSyntax } from "./syntax.ts"
@@ -18,13 +18,17 @@ import { type Destination, reviewSyntax } from "./syntax.ts"
 type Parsed = ReviewRequest & { readonly destination: Destination }
 
 const parse = (words: ReadonlyArray<string>) => {
-  let parsed: Parsed | string | undefined
+  let parsed: Parsed | CompareRequest | string | undefined
 
   const gauntlet = Command.make("gauntlet").pipe(
     Command.withSubcommands(reviewSyntax({
       review: (request, destination) =>
         Effect.sync(() => {
           parsed = { ...request, destination }
+        }),
+      compare: (request) =>
+        Effect.sync(() => {
+          parsed = request
         }),
       deliver: (runId) =>
         Effect.sync(() => {
@@ -57,7 +61,7 @@ const AIMED_HEAD =
 
 const table: ReadonlyArray<{
   readonly words: ReadonlyArray<string>
-  readonly becomes: Partial<Parsed> | string
+  readonly becomes: Partial<Parsed & CompareRequest> | string
 }> = [
   {
     words: ["review"],
@@ -96,6 +100,20 @@ const table: ReadonlyArray<{
   { words: ["review", "--destination", "pr"], becomes: "--destination pr needs a pull request target" },
   { words: ["review", "7", "--github-spec"], becomes: "Unrecognized flag: --github-spec in command gauntlet review" },
   { words: ["review", "--pr", "12"], becomes: "Unrecognized flag: --pr in command gauntlet review" },
+  { words: ["compare"], becomes: { target: workingTree, recipeNames: ["high", "deepseek-high"] } },
+  {
+    words: ["compare", "main", "--working-tree", "--recipes", "low, medium,high", "--repo", "~/other", "--spec", "notes.md", "--lenses", "a,b", "--related-files"],
+    becomes: {
+      target: SubmissionTargetRequest.WorkingTree({ base: "main" }),
+      recipeNames: ["low", "medium", "high"],
+      directory: "/home/me/other",
+      specPath: "/work/repo/notes.md",
+      selectedLensNames: ["a", "b"],
+      relatedFiles: true,
+    },
+  },
+  { words: ["compare", "12", "--working-tree"], becomes: AIMED_HEAD },
+  { words: ["compare", "7", "--destination", "pr"], becomes: "Unrecognized flag: --destination in command gauntlet compare" },
   { words: ["deliver", "run-1"], becomes: "deliver run-1" },
 ]
 

@@ -22,6 +22,7 @@ export const INITIAL_RECIPES: ReadonlyArray<readonly [RecipeName, Recipe]> = [
   ["claude-low", Recipe.make({ default: "claude-code/sonnet:medium" })],
   ["claude-medium", Recipe.make({ default: "claude-code/opus:medium" })],
   ["claude-high", Recipe.make({ default: "claude-code/opus:high" })],
+  ["deepseek-high", Recipe.make({ default: "opencode-go/deepseek-v4.1-flash:high" })],
 ]
 
 export const INITIAL_DEFAULT_RECIPE: RecipeName = "medium"
@@ -46,7 +47,7 @@ export const INITIAL_DEFAULT_LENSES: ReadonlyArray<LensName> = [
 // Shipped after configurations already existed (#197): `config init` adds
 // these to a valid catalog that lacks them. Earlier presets a person deleted
 // are never brought back.
-const BACKFILLED_RECIPES: ReadonlySet<string> = new Set(["claude-low", "claude-medium", "claude-high"])
+const BACKFILLED_RECIPES: ReadonlySet<string> = new Set(["claude-low", "claude-medium", "claude-high", "deepseek-high"])
 
 // Writes each recipe whose file does not exist, checking right before the
 // write so an existing file is never replaced; returns the names written.

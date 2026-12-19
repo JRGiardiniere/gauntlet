@@ -116,6 +116,8 @@ export const makeFixture = Effect.gen(function* () {
     "fixture codemode verify tools at {{REPO_ROOT}}\n",
   )
 
+  yield* fs.writeFileString(path.join(content, "prompts", "finder-deepseek.md"), "fixture batching guidance")
+
   const fixture: Fixture = {
     repo,
     home,

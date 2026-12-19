@@ -109,6 +109,7 @@ const executeFixture = (
       path.join(content, "prompts", "finder-related-files.md"),
       "touched:\n{{TOUCHED_FILES}}\nrelated:\n{{RELATED_FILES}}\n",
     )
+    yield* fs.writeFileString(path.join(content, "prompts", "finder-deepseek.md"), "fixture batching guidance")
     const runId = "finder-execution-test"
 
     const planCore = {
@@ -157,6 +158,67 @@ const executeFixture = (
   }).pipe(Effect.provide(NodeServices.layer))
 
 describe("Finder stage interface", () => {
+  it.effect("batches Go Flash Finders and schedules reminders without changing other partitions", () =>
+    Effect.gen(function* () {
+      const lenses = Array.map([
+        "opencode-go/deepseek-v4.1-flash:high",
+        "opencode-go/deepseek-v4.1-flash:low",
+        "opencode-go/deepseek-v4.1-flash:high+fast",
+        "claude-code/opus:high",
+        SEAT,
+      ], (seat, index) => ({ ...lens(`check-${index}`, "tail"), seat }))
+
+      const scripted = makeScripted({
+        sessions: Array.map(lenses, () => ({ turns: [{ emits: [{ findings: [] }] }] })),
+      })
+
+      const fixture = yield* executeFixture(lenses, scripted)
+      yield* fixture.effect
+      expect(scripted.specs).toHaveLength(lenses.length)
+
+      for (const spec of scripted.specs) {
+        const guided = spec.seat === lenses[0]?.seat || spec.seat === lenses[1]?.seat
+        expect(spec.tools.includes("execute")).toBe(guided || spec.seat === "claude-code/opus:high")
+        expect(spec.tools).not.toContain("shell")
+        expect(spec.systemPrompt.includes("fixture batching guidance")).toBe(guided)
+        expect(spec.stepReminders).toEqual(guided
+          ? { 12: expect.stringContaining("emit_findings"), 24: expect.stringContaining("emit_findings") }
+          : undefined)
+      }
+    }).pipe(Effect.scoped))
+
+  it.effect("allows twenty minutes for Go DeepSeek High and ten for other seats", () =>
+    Effect.gen(function* () {
+      const deepseek = "opencode-go/deepseek-v4.1-flash:high"
+
+      const lenses = [
+        { ...lens("sol", "sol tail"), seat: "openai/gpt-6.2-sol:high" },
+        { ...lens("low", "low tail"), seat: "opencode-go/deepseek-v4.1-flash:low" },
+        { ...lens("long", "long tail"), seat: deepseek },
+        { ...lens("stalled", "stalled tail"), seat: deepseek },
+      ]
+
+      const scripted = makeScripted({
+        sessions: Array.map(lenses, ({ name }) => ({
+          forSession: `finder-${name}`,
+          turns: [{ afterMillis: name === "stalled" ? 1_200_001 : 600_001, emits: [{ findings: [] }] }],
+        })),
+      })
+
+      const fixture = yield* executeFixture(lenses, scripted)
+      const fiber = yield* Effect.forkChild(fixture.effect)
+      yield* scripted.opened(4)
+      yield* TestClock.adjust("21 minutes")
+      const result = yield* Fiber.join(fiber)
+      expect(Array.map(result.finders, ({ outcome }) => [outcome.termination._tag, outcome.durationMillis]))
+        .toEqual([
+          ["BudgetExhausted", 600_000],
+          ["BudgetExhausted", 600_000],
+          ["Completed", 600_001],
+          ["BudgetExhausted", 1_200_000],
+        ])
+    }).pipe(Effect.scoped))
+
   it.effect("shares touched files whole and their importers and imports when the plan froze related files", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem

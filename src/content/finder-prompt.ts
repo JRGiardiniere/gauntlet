@@ -21,8 +21,8 @@ import type { RelatedFiles } from "../workspace/related-files.ts"
 import { inlinedDiff, omittedLockfilesNote } from "../workspace/bulk-files.ts"
 import type { Seat } from "../domain/recipe.ts"
 import {
+  CODEMODE_READ_ONLY,
   READ_ONLY_TOOLS,
-  readOnlyToolsFor,
   readOnlyWorkspacePolicy,
 } from "../harness/harness-session.ts"
 import { EmitFindings } from "../harness/output-contract.ts"
@@ -48,7 +48,22 @@ export const diffSection = (heading: string, diff: string): string => {
 
 export const FINDER_TOOLS = READ_ONLY_TOOLS
 
-export const finderToolsFor = readOnlyToolsFor
+// Go Flash can take hundreds of sequential steps on a single lens.
+// Reminders ask it to wrap up without taking away any inspection tools.
+const flashReminders = {
+  12: "You have completed several inspection batches. Review the evidence for your assigned lens now. " +
+    `If your pass is complete, call ${EmitFindings.toolName} now with the supported findings, including an empty list if appropriate. ` +
+    "Otherwise batch the remaining checks needed to finish the lens. Avoid repeating searches or chasing speculative leads.",
+  24: "Finish your assigned pass now. Resolve only specific remaining gaps in evidence, grouping any independent lookups together. " +
+    `Then call ${EmitFindings.toolName} exactly once. Do not expand the scope or search for more issues just to fill the list.`,
+}
+
+export const finderWorkspacePolicy = (seat: Seat) =>
+  seat === "opencode-go/deepseek-v4.1-flash:high" || seat === "opencode-go/deepseek-v4.1-flash:low"
+    ? { ...CODEMODE_READ_ONLY, guidance: "finder-deepseek.md", stepReminders: flashReminders }
+    : { ...readOnlyWorkspacePolicy(seat), guidance: undefined, stepReminders: undefined }
+
+export const finderToolsFor = (seat: Seat) => finderWorkspacePolicy(seat).tools
 
 export interface FinderPromptTemplates {
   readonly systemPrompt: string
@@ -102,7 +117,7 @@ const promptReader = Effect.fn("FinderPrompt.promptReader")(
 
 export const loadFinderPromptTemplates = Effect.fn(
   "gauntlet.finder_prompt.load_templates",
-)(function* (workspacePrompt: string = WORKSPACE_PROMPT) {
+)(function* (workspacePrompt: string = WORKSPACE_PROMPT, guidance?: string) {
   const readPrompt = yield* promptReader()
 
   const [systemTemplate, sharedPromptTemplate, workspaceTools] = yield* Effect.all(
@@ -125,7 +140,9 @@ export const loadFinderPromptTemplates = Effect.fn(
     // the system prompt the file's own text with only the slot filled.
     systemPrompt: `${systemPrompt}\n`,
     sharedPromptTemplate,
-    workspaceTools,
+    workspaceTools: guidance === undefined
+      ? workspaceTools
+      : `${workspaceTools.trimEnd()}\n${yield* readPrompt(guidance)}`,
   } satisfies FinderPromptTemplates
 })
 

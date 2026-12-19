@@ -4,8 +4,11 @@
 inside a session, as Pi did, and Gauntlet layers no retry of its own: the
 reasoning in the v1 record below still holds with "the Host" for "Pi". Across 2,583 v1 attempts no stall retry or first-response timeout ever
 fired, so both are gone, with the startup deadline and salvage: each
-AgentInvocation has one overall deadline (10 minutes, corrective turns
-included) and up to two corrective turns for a missing emit. Under
+AgentInvocation has one overall deadline including up to two corrective
+turns for a missing emit. The default is 10 minutes. The
+`opencode-go/deepseek-v4.1-flash:high` Seat gets 20 minutes across all
+stages because four Finders reached the original deadline in a 33-file
+review and two others finished within 20 seconds of it. Under
 **Finder prefix warmup** below, the followers' wait on the starter's first
 streamed token is bounded on its own (2 minutes) and releases on that token,
 on the starter's exit, or on the timeout; the 1,500 ms settle delay stays.

@@ -1,5 +1,4 @@
 import * as Array from "effect/Array"
-import * as Console from "effect/Console"
 import * as DateTime from "effect/DateTime"
 import * as Duration from "effect/Duration"
 import * as Effect from "effect/Effect"
@@ -8,24 +7,24 @@ import { assembleDossier } from "../assembly/dossier.ts"
 import { routeFinderResults } from "../assembly/finders.ts"
 import { Dossier } from "../domain/dossier.ts"
 import type { ReviewPlan } from "../domain/review-plan.ts"
-import { renderDigest } from "../render/digest.ts"
 import { renderDossierMarkdown } from "../render/dossier-markdown.ts"
 import { executeJudgment } from "../stages/judgment/judgment.ts"
 import { executePool } from "../stages/pool/pool.ts"
 import { executeVerification } from "../stages/verification/verification.ts"
 import { writeArtifactJson, writeArtifactText } from "./artifact.ts"
-import { measureLowFinderCacheHealth } from "./finder-cache-health.ts"
+import { lowFinderCacheHealth, measureFinderCacheHealth } from "./finder-cache-health.ts"
 import { measureFinderToolHealth } from "./finder-tool-health.ts"
 import { executeFinders } from "./finder-execution.ts"
 import { exposeInstalledDependencies } from "./installed-dependencies.ts"
 import {
   cacheShare,
   counted,
+  narrate,
   runProgress,
   coverageGapLine,
   wallSeconds,
 } from "./progress-text.ts"
-import { acquireReviewWorkingDirectory } from "./review-working-directory.ts"
+import { acquireReviewWorkingDirectory, type GuardWorktreeMutation } from "./review-working-directory.ts"
 import type { RunPaths } from "./run-record.ts"
 import { sumTokens } from "./run-accounting.ts"
 
@@ -33,14 +32,14 @@ export interface ReviewExecution {
   readonly plan: ReviewPlan
   readonly paths: RunPaths
   readonly startedAt: DateTime.Utc
+  readonly withWorktreeLock?: GuardWorktreeMutation
 }
 
-// Runs a submitted Run to its Dossier, answering the digest and the coverage
-// gaps for the Host to show.
+// Each Run renders its own Dossier. The caller chooses the terminal summary.
 export const executeReviewPlan = Effect.fn(
   "gauntlet.run_executor.execute_review_plan",
-)(function* ({ paths, plan, startedAt }: ReviewExecution) {
-  yield* Console.error(`gauntlet: run ${plan.runId}`)
+)(function* ({ paths, plan, startedAt, withWorktreeLock }: ReviewExecution) {
+  yield* narrate(`run ${plan.runId}`)
 
   return yield* Effect.scoped(
     Effect.gen(function* () {
@@ -50,12 +49,13 @@ export const executeReviewPlan = Effect.fn(
         plan.target,
         plan.runId,
         paths.workspaceOverlay,
+        withWorktreeLock,
       )
 
       const installedDependencies = yield* exposeInstalledDependencies(plan.target, plan.runId, reviewWorkingDirectory)
 
       for (const warning of installedDependencies.lockfileWarnings) {
-        yield* Console.error(`gauntlet: warning — ${warning}`)
+        yield* narrate(`warning — ${warning}`)
       }
 
       return yield* Effect.gen(function* () {
@@ -123,6 +123,8 @@ export const executeReviewPlan = Effect.fn(
         const endedAt = yield* DateTime.now
         const wallTime = DateTime.distance(startedAt, endedAt)
 
+        const finderCache = measureFinderCacheHealth(plan, results)
+
         const accounting = {
           stageTokens: {
             finders: sumTokens(Array.map(results, (result) => result.outcome.usage)),
@@ -136,7 +138,7 @@ export const executeReviewPlan = Effect.fn(
             verification.invocationCount +
             judgment.invocationCount,
           wallTimeSeconds: Math.round(Duration.toSeconds(wallTime)),
-          finderCacheHealth: measureLowFinderCacheHealth(plan, results),
+          finderCacheHealth: lowFinderCacheHealth(finderCache),
           finderToolHealth: measureFinderToolHealth(results),
           installedDependencies,
         }
@@ -145,10 +147,7 @@ export const executeReviewPlan = Effect.fn(
         yield* writeArtifactText(paths.dossierMarkdown, dossierMarkdown)
         yield* Effect.log("dossier rendered", { path: paths.dossierMarkdown })
 
-        return {
-          digest: renderDigest(plan, dossier, accounting, paths.dossierMarkdown),
-          coverageGaps: dossier.coverageGaps,
-        }
+        return { dossier, accounting, finderCache }
       }).pipe(Effect.provideService(Logger.CurrentLoggers, new Set([fileLogger])))
     }),
   )

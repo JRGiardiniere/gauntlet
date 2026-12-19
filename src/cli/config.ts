@@ -311,8 +311,7 @@ const runInit = Effect.fn("gauntlet.cli.config_init")(function* () {
           `default-lenses are unusable — ${failure.reason} (${failure.path})`,
       })),
   )
-  // A valid configuration gains the recipes shipped since configurations
-  // existed, the Claude recipes (#197); existing files stay as they are.
+  // Backfill new recipes without changing existing files.
   const added = yield* addMissingRecipes()
 
   if (added.length > 0) {

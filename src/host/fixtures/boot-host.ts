@@ -14,6 +14,7 @@ import * as Effect from "effect/Effect"
 import * as FileSystem from "effect/FileSystem"
 import * as Path from "effect/Path"
 import * as Schema from "effect/Schema"
+import * as Schedule from "effect/Schedule"
 import { hostPaths, ModelCatalog } from "../host.ts"
 import { bootHost } from "../opencode-host.ts"
 
@@ -47,14 +48,25 @@ const client = Effect.gen(function* () {
 const program = Effect.gen(function* () {
   const { client: opencode, location } = yield* client
 
-  // A cold Location's first answers may precede plugin activation.
-  const models = yield* opencode.model.list({ location }).pipe(
-    Effect.map((response) => Array.map(response.data, (model) => `${model.providerID}/${model.id}`)),
-    Effect.repeat({ until: (ids) => ids.length > 0, times: 50 }),
+  // Catalog models and built-in skills can precede the control's filesystem plugins.
+  const { models, skills } = yield* Effect.all({
+    models: opencode.model.list({ location }).pipe(
+      Effect.map((response) => Array.map(response.data, (model) => `${model.providerID}/${model.id}`)),
+    ),
+    skills: opencode.skill.list({ location }),
+  }).pipe(
+    Effect.repeat({
+      until: (result) => mode === "gauntlet"
+        ? result.models.length > 0
+        : result.models.includes("openai/canary-global-config") &&
+          Array.every(["canary-global", "canary-agents", "canary-claude"], (name) =>
+            Array.some(result.skills.data, (skill) => skill.name === name)),
+      schedule: Schedule.spaced("50 millis"),
+      times: 100,
+    }),
   )
 
   const openai = yield* opencode.integration.get({ location, integrationID: Integration.ID.make("openai") })
-  const skills = yield* opencode.skill.list({ location })
   const config = yield* opencode.config.get({ location })
 
   const report = yield* encode({

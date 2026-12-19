@@ -839,5 +839,82 @@
     }
    }
   }
+ },
+ "opencode-go": {
+  "id": "opencode-go",
+  "name": "OpenCode Go",
+  "doc": "https://opencode.ai/v2/docs/console/go/",
+  "env": [
+   "OPENCODE_API_KEY"
+  ],
+  "models": {
+   "deepseek-v4.1-flash": {
+    "id": "deepseek-v4.1-flash",
+    "canonical_id": "deepseek/deepseek-v4.1-flash-1214",
+    "type": "chat",
+    "name": "DeepSeek V4.1 Flash 1214",
+    "family": "deepseek-flash",
+    "release_date": "2026-12-14",
+    "modalities": {
+     "input": [
+      "text",
+      "image/jpeg",
+      "image/png",
+      "image/gif",
+      "image/webp"
+     ],
+     "output": [
+      "text"
+     ]
+    },
+    "capabilities": {
+     "tools": {
+      "supported": true
+     },
+     "reasoning": {
+      "supported": true,
+      "effort": [
+       "low",
+       "high",
+       "max"
+      ]
+     },
+     "structured_output": true,
+     "temperature": true,
+     "top_p": true,
+     "top_k": true,
+     "system_updates": true,
+     "effort_updates": false
+    },
+    "limit": {
+     "context": 1000000,
+     "output": 384000
+    },
+    "api": {
+     "chat-completions": {
+      "base_url": "https://opencode.ai/inference/go/openai/v1",
+      "sdk": {
+       "aisdk": "@ai-sdk/openai-compatible",
+       "opencodeai": "@opencode/ai/providers/openai-compatible"
+      },
+      "compatibility": {
+       "reasoning_field": "reasoning_content"
+      },
+      "capabilities": {
+       "tools": {
+        "choice": [
+         "auto",
+         "none",
+         "required",
+         "tool"
+        ],
+        "updates": [],
+        "async": false
+       }
+      }
+     }
+    }
+   }
+  }
  }
 }

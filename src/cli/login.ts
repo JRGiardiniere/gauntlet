@@ -1,14 +1,12 @@
-// ChatGPT sign-in through the embedded Host's integration APIs, into
-// Gauntlet's own store: the person's OpenCode, Codex and Pi logins are never
-// read, copied or rotated. An OpenAI API key needs no login: OpenCode reads
-// OPENAI_API_KEY from the environment. Claude uses the installed `claude`.
+// Both OAuth flows use Gauntlet's isolated OpenCode store.
 import * as Console from "effect/Console"
 import * as Effect from "effect/Effect"
 import * as Schedule from "effect/Schedule"
 import * as Schema from "effect/Schema"
 import * as Terminal from "effect/Terminal"
+import * as Argument from "effect/cli/Argument"
 import * as Command from "effect/cli/Command"
-import { ConnectionState, Host, PasteResult, SignInStatus } from "../host/host.ts"
+import { ConnectionState, Host, PasteResult, type SignInAttempt, type SignInProvider, SignInStatus } from "../host/host.ts"
 import { progress } from "./progress.ts"
 
 export class LoginError extends Schema.TaggedError<
@@ -22,10 +20,8 @@ export class LoginError extends Schema.TaggedError<
 // attempt lives in this process's Host, so a check is an in-memory read.
 const STATUS_INTERVAL = "500 millis"
 
-const awaitSettled = Effect.fn("Login.awaitSettled")(function* (attemptID: string) {
-  const host = yield* Host
-
-  return yield* host.chatGptSignIn.status(attemptID).pipe(
+const awaitSettled = Effect.fn("Login.awaitSettled")(function* (attempt: SignInAttempt) {
+  return yield* attempt.status.pipe(
     Effect.repeat({
       schedule: Schedule.spaced(STATUS_INTERVAL),
       until: (status: SignInStatus) => !SignInStatus.$is("Pending")(status),
@@ -39,8 +35,7 @@ const awaitSettled = Effect.fn("Login.awaitSettled")(function* (attemptID: strin
 // asks again while the attempt is still pending; once it has settled, the
 // status wait reports how. A Host that cannot report the attempt is broken,
 // and fails the login.
-const pasteRedirect = Effect.fn("Login.pasteRedirect")(function* (attemptID: string) {
-  const host = yield* Host
+const pasteRedirect = Effect.fn("Login.pasteRedirect")(function* (attempt: SignInAttempt) {
   const terminal = yield* Terminal.Terminal
 
   while (true) {
@@ -49,9 +44,9 @@ const pasteRedirect = Effect.fn("Login.pasteRedirect")(function* (attemptID: str
 
     if (pasted === "") continue
 
-    const result = yield* host.chatGptSignIn.paste(attemptID, pasted).pipe(
+    const result = yield* attempt.paste(pasted).pipe(
       Effect.catchTag("HostError", (failure) =>
-        host.chatGptSignIn.status(attemptID).pipe(
+        attempt.status.pipe(
           Effect.mapBoth({
             onFailure: () => failure,
             onSuccess: (status): PasteResult =>
@@ -73,21 +68,22 @@ const describeClaude = ConnectionState.$match({
   NotConnected: () => "Claude Seats are not connected",
 })
 
-const executeLogin = Effect.fn("Login.run")(function* () {
+const executeLogin = Effect.fn("Login.run")(function* (provider: SignInProvider) {
   const host = yield* Host
-  const attempt = yield* host.chatGptSignIn.start
-  yield* Effect.addFinalizer(() => host.chatGptSignIn.cancel(attempt.attemptID))
+  const attempt = yield* host.startSignIn(provider)
+  yield* Effect.addFinalizer(() => attempt.cancel)
   yield* progress(attempt.instructions)
   yield* progress(attempt.url)
 
-  const settled = attempt.paste
+  const settled = attempt.acceptsRedirect
     ? yield* Effect.raceFirst(
-      awaitSettled(attempt.attemptID),
-      pasteRedirect(attempt.attemptID).pipe(Effect.andThen(Effect.never)),
+      awaitSettled(attempt),
+      pasteRedirect(attempt).pipe(Effect.andThen(Effect.never)),
     )
-    : yield* awaitSettled(attempt.attemptID)
+    : yield* awaitSettled(attempt)
 
-  const expired = () => Effect.fail(LoginError.make({ reason: "the sign-in expired — run `gauntlet login` again" }))
+  const command = provider === "opencode" ? "gauntlet login opencode" : "gauntlet login"
+  const expired = () => Effect.fail(LoginError.make({ reason: `the sign-in expired — run \`${command}\` again` }))
 
   yield* SignInStatus.$match(settled, {
     Failed: (status) => Effect.fail(LoginError.make({ reason: status.message })),
@@ -95,6 +91,8 @@ const executeLogin = Effect.fn("Login.run")(function* () {
     Pending: expired,
     Complete: () => Effect.void,
   })
+
+  if (provider === "opencode") return yield* Console.log("signed in to OpenCode")
 
   yield* Console.log("signed in to ChatGPT")
 
@@ -109,9 +107,14 @@ const executeLogin = Effect.fn("Login.run")(function* () {
 
 export const loginCommand = Command.make(
   "login",
-  {},
-  () =>
-    executeLogin().pipe(
+  {
+    provider: Argument.Literals("provider", ["chatgpt", "opencode"]).pipe(
+      Argument.withDescription("chatgpt (default) or opencode"),
+      Argument.withDefault("chatgpt"),
+    ),
+  },
+  ({ provider }) =>
+    executeLogin(provider).pipe(
       Effect.catchTags({
         HostError: (failure) => LoginError.make({ reason: failure.reason }),
         QuitError: () => LoginError.make({ reason: "sign-in cancelled" }),
@@ -119,6 +122,6 @@ export const loginCommand = Command.make(
     ),
 ).pipe(
   Command.withDescription(
-    "Sign in with ChatGPT into Gauntlet's own store (an OpenAI API key needs no login: set OPENAI_API_KEY)",
+    "Sign in to ChatGPT (default) or OpenCode for Go using Gauntlet's own store",
   ),
 )

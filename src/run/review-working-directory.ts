@@ -1,7 +1,7 @@
 import * as Array from "effect/Array"
-import * as Console from "effect/Console"
 import * as Effect from "effect/Effect"
 import * as FileSystem from "effect/FileSystem"
+import { identity } from "effect/Function"
 import * as Path from "effect/Path"
 import { ReviewTarget } from "../domain/review-target.ts"
 import {
@@ -10,6 +10,7 @@ import {
   runGit,
   TargetUnresolvable,
 } from "../target/git.ts"
+import { narrate } from "./progress-text.ts"
 import { RunError } from "./run-record.ts"
 
 type WorkingTreeTarget = Extract<ReviewTarget, { readonly _tag: "WorkingTree" }>
@@ -101,9 +102,18 @@ export const captureWorkspaceOverlay = Effect.fn(
   )
 })
 
+type GitAction = ReturnType<typeof runGit>
+
+export type GuardWorktreeMutation = (action: GitAction) => GitAction
+
 export const acquireReviewWorkingDirectory = Effect.fn(
   "gauntlet.review_working_directory.acquire",
-)(function* (target: ReviewTarget, runId: string, overlayPath: string) {
+)(function* (
+  target: ReviewTarget,
+  runId: string,
+  overlayPath: string,
+  withWorktreeLock: GuardWorktreeMutation = identity,
+) {
   const fs = yield* FileSystem.FileSystem
   const path = yield* Path.Path
 
@@ -132,6 +142,7 @@ export const acquireReviewWorkingDirectory = Effect.fn(
       directory,
       target.headCommit,
     ]).pipe(
+      withWorktreeLock,
       Effect.mapError((cause) =>
         runFailure(
           describeGitFailure(
@@ -151,9 +162,10 @@ export const acquireReviewWorkingDirectory = Effect.fn(
         "--force",
         directory,
       ]).pipe(
+        withWorktreeLock,
         Effect.catchTag("GitCommandError", (cause) =>
-          Console.error(
-            `gauntlet: warning — ${
+          narrate(
+            `warning — ${
               describeGitFailure(
                 `could not remove the review worktree ${directory}`,
                 cause,

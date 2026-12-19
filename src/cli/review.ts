@@ -1,7 +1,12 @@
+import * as Array from "effect/Array"
 import * as Console from "effect/Console"
 import * as Effect from "effect/Effect"
+import * as Path from "effect/Path"
+import * as Result from "effect/Result"
 import * as Command from "effect/cli/Command"
 import * as CliError from "effect/cli/CliError"
+import { renderComparison } from "../render/comparison.ts"
+import { describeArtifactWrite, writeArtifactText } from "../run/artifact.ts"
 import * as Run from "../run/run.ts"
 import { progress } from "./progress.ts"
 import {
@@ -10,7 +15,7 @@ import {
   type ReviewCommandError,
 } from "../syntax/syntax.ts"
 
-// The CLI's review and deliver: the shared syntax's commands over the Run
+// The CLI's review, compare and deliver: the shared syntax's commands over the Run
 // module, worded as the CLI's output contract (ADR 0005) — the digest on
 // stdout, `gauntlet: ` lines on stderr, and an exit code.
 
@@ -31,13 +36,43 @@ const review = Effect.fn("Cli.review")(function* (
   yield* progress(`posted ${receipt.url}`)
 })
 
+const compare = Effect.fn("Cli.compare")(function* (request: Run.CompareRequest) {
+  const runs = yield* Run.compare(request)
+
+  const { digest, failed, report } = renderComparison(runs)
+
+  if (report === undefined) {
+    yield* Console.log(digest)
+  } else {
+    const path = yield* Path.Path
+    const file = path.join(report.root, "comparison.md")
+    const saved = yield* Effect.result(writeArtifactText(file, report.markdown))
+
+    if (Result.isFailure(saved)) {
+      failed.push(describeArtifactWrite(saved.failure))
+
+      const dossiers = Array.flatMap(runs, ({ paths, result }) =>
+        Result.isSuccess(result) ? [paths.dossierMarkdown] : [])
+
+      yield* Console.log(Array.join([digest, "", ...dossiers], "\n"))
+    } else {
+      yield* Console.log(`${digest}\n\ncomparison.md: ${file}`)
+    }
+  }
+
+  if (failed.length > 0) {
+    return yield* Run.RunRefusal.make({ reason: Array.join(failed, " · ") })
+  }
+})
+
 const deliver = Effect.fn("Cli.deliver")(function* (runId: string) {
   const receipt = yield* Run.deliver(runId)
   yield* Console.log(receipt.url)
 })
 
-const [reviewVerb, deliverVerb] = reviewSyntax({
+const [reviewVerb, compareVerb, deliverVerb] = reviewSyntax({
   review,
+  compare,
   deliver,
 })
 
@@ -46,6 +81,8 @@ export const reviewCommand = reviewVerb.pipe(
     "Review the uncommitted changes, a commit range, or a pull request. Runs for minutes and streams progress to stderr; exit 0 means a review was produced (zero findings included)",
   ),
 )
+
+export const compareCommand = compareVerb
 
 export const deliverCommand = deliverVerb
 

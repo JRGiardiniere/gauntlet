@@ -76,8 +76,9 @@ _Avoid_: host (that's the agent platform), host path, host file
 **ReviewWorkspace**:
 The working directory over the Run's frozen snapshot that inspection-capable
 AgentInvocations see: Finders and Judges get read-only `read`, `grep`, and
-`glob` (exposed directly on OpenAI and other models, and batched inside OpenCode
-Code Mode `execute` on Claude seats), allowed on any path inside the snapshot as
+`glob` (batched inside OpenCode Code Mode `execute` for Claude Seats and regular
+Go DeepSeek V4.1 Flash High and Low Finders, direct otherwise), allowed on any
+path inside the snapshot as
 written and refused on one that leaves it; a link in the snapshot is followed
 like any file. Verifiers also get `tools.shell` inside `execute` (running as the
 caller in the snapshot working directory with Git repository-selection variables

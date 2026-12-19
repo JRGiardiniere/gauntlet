@@ -35,7 +35,7 @@ const hostListing = (listModels: Effect.Effect<ReadonlyArray<HostModel>, HostErr
     openSession: () => untouched,
     listModels,
     connection: () => untouched,
-    chatGptSignIn: { start: untouched, status: () => untouched, paste: () => untouched, cancel: () => untouched },
+    startSignIn: () => untouched,
   })
 }
 

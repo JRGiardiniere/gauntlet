@@ -62,7 +62,7 @@ const MESSAGE_PAGE = 200
 
 const READ_DESCRIPTION = Array.join([
   "Read lines of a file, or a directory's entries (direct tool calls prefix each text line with its 1-based line number as <line>: <content>; Code Mode returns structured lines/content).",
-  "Read only the region you need: find it with grep first, then pass offset and limit (usually 40-150 lines). The change's diff and touched files are already in your context, so do not re-read them.",
+  "Skip lines already supplied. Use offset and limit (usually 40-150 lines) to read missing context. Use grep to locate a region if you don't know its line number.",
   "Output is capped at 2000 lines or 50 KB.",
 ], " ")
 
@@ -87,6 +87,8 @@ interface SessionRoute {
   readonly emit: AgentSpec["emit"]
   readonly cacheGroup: string | undefined
   readonly firstToken: Deferred.Deferred<void>
+  readonly stepReminders: AgentSpec["stepReminders"]
+  steps: number
   // The first emit that passed the strict decoder; once set, the session
   // sends no further model request.
   emitted: Schema.Json | undefined
@@ -392,7 +394,7 @@ const SearchInput = Schema.Struct({
 
 const decodeSearchFields = Schema.decodeUnknownOption(SearchInput)
 
-// OpenCode's Code Mode instruction key; kept on OpenAI requests when present
+// OpenCode's Code Mode instruction key; kept on OpenAI and Go requests when present
 // while date and environment builtins are stripped so the cached prefix stays
 // stable across days and directories.
 const CODEMODE_INSTRUCTION_KEY = "core/codemode"
@@ -525,6 +527,19 @@ export const gauntletPlugin = (registry: Registry, services: PluginServices) =>
           }
         })
 
+        // Deliver guidance in the running conversation, leaving the shared
+        // prefix, inspection tools and the caller's corrective turns intact.
+        yield* ctx.session.hook("experimental.step", (event) =>
+          Effect.sync(() => {
+            const route = registry.sessions.get(event.sessionID)
+
+            if (route?.stepReminders === undefined || route.emitted !== undefined) return
+            const text = route.stepReminders[route.steps]
+            route.steps += 1
+
+            if (!event.first && text !== undefined) event.messages.push({ text })
+          }))
+
         // Before every model request: once a session's emit has landed, stop
         // it here, so the request after the emit is never built or sent.
         yield* ctx.session.hook("context", (event) =>
@@ -533,7 +548,7 @@ export const gauntletPlugin = (registry: Registry, services: PluginServices) =>
             // @effect-diagnostics-next-line anyUnknownInErrorContext:off -- OpenCode's plugin API types its failures as unknown; ignored here
             : ctx.session.interrupt({ sessionID: event.sessionID }).pipe(Effect.ignore, Effect.andThen(Effect.never)))
 
-        // OpenAI's per-request extras (date, environment, discovered
+        // OpenCode's per-request extras (date, environment, discovered
         // instructions) follow the agent's own system prompt. Keep only the
         // Code Mode catalog when present, so the cached prefix stays stable
         // across days and directories while Code Mode agents see their catalog.
@@ -541,6 +556,8 @@ export const gauntletPlugin = (registry: Registry, services: PluginServices) =>
           "context",
           (event) =>
             Effect.sync(() => {
+              if (event.model.providerID !== "openai" && event.model.providerID !== "opencode-go") return
+
               if (!registry.sessions.has(event.sessionID)) return
               const [role, instructions] = event.system
 
@@ -560,7 +577,6 @@ export const gauntletPlugin = (registry: Registry, services: PluginServices) =>
                 onSome: (part) => [role, part],
               })
             }),
-          { providerID: "openai" },
         )
 
         yield* ctx.session.hook("model.request", (event) =>
@@ -776,7 +792,7 @@ export const makeSessions = (client: Client, registry: Registry, path: Path.Path
           Effect.fail(HostError.make({
             operation: "await agent",
             reason: `model ${ref.providerID}/${ref.modelID} (or agent ${id}) not available after ${Duration.format(AGENT_READY_TIMEOUT)}; ` +
-              "for OpenAI run `gauntlet login` or set OPENAI_API_KEY, for Claude sign in to `claude`",
+              "for OpenAI run `gauntlet login` or set OPENAI_API_KEY, for OpenCode Go run `gauntlet login opencode`, for Claude sign in to `claude`",
           })),
       }),
     )
@@ -796,6 +812,8 @@ export const makeSessions = (client: Client, registry: Registry, path: Path.Path
     const route: SessionRoute = {
       emit: spec.emit,
       cacheGroup: spec.cacheGroup,
+      stepReminders: spec.stepReminders,
+      steps: 0,
       firstToken: yield* Deferred.make<void>(),
       emitted: undefined,
       rejections: [],

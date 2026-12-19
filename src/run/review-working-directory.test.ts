@@ -114,6 +114,25 @@ describe("PR review working directory", () => {
       expect(scratchExists).toBe(false)
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)))
 
+  it.effect("guards both Git mutations and releases the guard during review", () =>
+    Effect.gen(function* () {
+      const { repo, target } = yield* makeMismatchedPullRequestTarget
+      const counts: Array<number> = []
+
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          yield* acquireReviewWorkingDirectory(target, RUN_ID, NO_OVERLAY, (action) =>
+            action.pipe(Effect.tap(() => Effect.gen(function* () {
+              const count = yield* countWorktrees(repo)
+              counts.push(count)
+            }))))
+          expect(counts).toEqual([2])
+        }),
+      )
+
+      expect(counts).toEqual([2, 1])
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)))
+
   it.effect("cleans up after a typed failure", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem
